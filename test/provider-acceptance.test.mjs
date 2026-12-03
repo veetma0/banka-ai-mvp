@@ -47,7 +47,8 @@ function assertSelection(reply, limit) {
 
 test('диалог через /api/chat переживает сбой CometAPI и возвращается к AI после восстановления', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'banka-provider-'));
-  t.after(() => rm(dir, {recursive: true, force: true}));
+  // Windows may still hold the SQLite WAL/SHM files open; a leftover temp folder is harmless.
+  t.after(() => rm(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 100}).catch(() => {}));
   const config = {
     COMETAPI_KEY: 'test-only', COMETAPI_MODEL: 'gpt-4o-mini', DATA_DIR: dir,
     AI_DAILY_USD: '1', AI_USER_DAILY_LIMIT: '12', AI_IP_DAILY_LIMIT: '60',
