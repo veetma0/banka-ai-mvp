@@ -1,0 +1,268 @@
+.play-station {
+  --station-pad: clamp(24px, 3.4vw, 52px);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid #444147;
+  border-radius: 17px;
+  color: #f3f1e9;
+  background: #101013;
+}
+
+.play-station::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: url('/assets/hero.webp') right center / auto 108% no-repeat;
+  mask-image: linear-gradient(90deg, transparent 21%, black 57%);
+}
+
+.station-body {
+  box-sizing: content-box;
+  width: min(49%, 590px);
+  padding: var(--station-pad);
+}
+
+.station-intro h1 {
+  margin: 0;
+  font: 700 clamp(3.1rem, 5.25vw, 5.4rem)/.97 var(--display, Arial, Helvetica, sans-serif);
+  letter-spacing: -.052em;
+}
+
+.station-intro h1 em {
+  display: block;
+  padding-right: .11em;
+  color: var(--lime);
+  font-style: normal;
+}
+
+.station-intro p {
+  margin: 16px 0 0;
+  color: #d6d4d0;
+  font-size: clamp(1rem, 1.22vw, 1.16rem);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.station-nav,
+.station-modes,
+.station-modes button,
+.station-history,
+.station-examples,
+.station-examples button,
+.station-bar,
+.station-context,
+.station-send {
+  display: flex;
+  align-items: center;
+}
+
+.station-nav {
+  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: clamp(16px, 2.45vw, 32px) 0 8px;
+}
+
+.station-modes { gap: clamp(11px, 1.7vw, 25px); }
+.station-modes button {
+  position: relative;
+  gap: 7px;
+  padding: 8px 0;
+  white-space: nowrap;
+  color: #b6b5b4;
+  font-size: .9rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.station-modes button:hover,
+.station-history:hover { color: #fff; }
+
+.station-modes button[aria-pressed='true'] { color: #eff0e7; }
+.station-modes button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  right: 0;
+  height: 2px;
+  background: var(--lime);
+}
+.station-modes button[aria-pressed='true'] .icon { color: var(--lime); }
+
+.station-history {
+  gap: 5px;
+  color: #c1bdc6;
+  font-size: .84rem;
+  text-underline-offset: .25em;
+}
+.station-history:hover { text-decoration: underline; }
+
+.station-form,
+.thread-form {
+  background: #f2f1e9;
+  color: #242621;
+  border: 1px solid #e8e7dd;
+  border-radius: 12px;
+  box-shadow: 0 3px 0 #0005;
+  transition: box-shadow .15s, border-color .15s;
+}
+.station-form {
+  padding: 13px 13px 10px 16px;
+}
+.station-form:focus-within,
+.thread-form:focus-within {
+  outline: 2px solid var(--lime);
+  outline-offset: 3px;
+}
+.station-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.station-form textarea,
+.thread-form textarea,
+.thread-form input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: #1e211c;
+  box-shadow: none;
+  padding: 0;
+  font-size: 1rem;
+  line-height: 1.42;
+  color-scheme: light;
+  caret-color: #375710;
+}
+.station-form textarea {
+  height: 2.9em;
+  min-height: 2.9em;
+  max-height: 13em;
+  resize: vertical;
+}
+.station-form textarea::placeholder,
+.thread-form textarea::placeholder,
+.thread-form input::placeholder {
+  color: #5b5e56;
+  opacity: 1;
+}
+.station-form textarea:focus-visible,
+.thread-form :is(textarea,input):focus-visible {
+  outline: 0;
+}
+.station-bar {
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 5px;
+}
+.station-context {
+  gap: 6px;
+  min-width: 0;
+  color: #50544b;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+  font-size: .8rem;
+}
+.station-send {
+  flex: none;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 14px;
+  min-height: 40px;
+  border: 1px solid #9ab958;
+  border-radius: 8px;
+  background: var(--lime);
+  color: #202719;
+  font-weight: 750;
+  font-size: .9rem;
+  line-height: 1.2;
+}
+.station-send:hover:enabled { background: #cffa7b; border-color: #627744; }
+.station-send:active:enabled { transform: translateY(1px); }
+.station-send:focus-visible { outline-color: #404b2b; outline-offset: 2px; }
+
+.station-examples { gap: 6px 8px; flex-wrap: wrap; margin-top: 11px; }
+.station-examples button {
+  min-height: 32px;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid #58555b;
+  border-radius: 6px;
+  background: #212125;
+  color: #e4e0e5;
+  font-size: .8rem;
+  line-height: 1.25;
+  text-align: left;
+}
+.station-examples .icon { color: #b8accc; }
+.station-examples button:hover { border-color: #aba3b2; background: #302d35; }
+
+.thread-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+}
+.thread-form textarea,
+.thread-form input {
+  align-self: center;
+  min-width: 0;
+  min-height: 1.45em;
+}
+.thread-form textarea {
+  max-height: 7em;
+  resize: none;
+  field-sizing: content;
+}
+.thread-form .station-send { min-width: 42px; }
+
+@media (min-width: 1500px) {
+  .station-body { width: 49%; }
+}
+@media (max-width: 900px) and (min-width: 681px) {
+  .station-body { width: 54%; }
+  .play-station::before { background-position: calc(100% + 28px) center; background-size: auto 87%; }
+}
+@media (max-width: 680px) {
+  .play-station { --station-pad: clamp(15px, 4vw, 24px); border-radius: 14px; }
+  .station-body { width: auto; }
+  .play-station::before {
+    bottom: auto;
+    height: clamp(168px, 39vw, 220px);
+    background-size: auto 110%;
+    background-position: right -7px top -1px;
+    mask-image: linear-gradient(to bottom, black 64%, transparent 100%);
+  }
+  .station-intro {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: clamp(138px, 32vw, 175px);
+    max-width: 62%;
+  }
+  .station-intro h1 { font-size: clamp(1.7rem, 7.65vw, 3.4rem); }
+  .station-intro p { margin-top: 9px; font-size: .9rem; line-height: 1.38; }
+  .station-nav { gap: 3px 11px; margin: 12px 0 9px; }
+  .station-modes { gap: 15px; }
+  .station-modes button { min-height: 38px; font-size: .86rem; gap: 5px; }
+  .station-history { font-size: .78rem; min-height: 32px; }
+  .station-form { padding: 11px 10px 8px 12px; }
+  .station-examples { gap: 5px; margin-top: 10px; }
+  .station-examples button { min-height: 34px; padding: 5px 8px; }
+  .station-examples .icon { width: 13px; }
+}
+@media (max-width: 460px) {
+  .play-station::before { background-position: right -12px top 2px; background-size: auto 98%; }
+}
+@media (max-width: 370px) {
+  .station-intro { max-width: 68%; }
+  .station-intro p { max-width: 20ch; }
+  .station-examples button { padding: 4px 6px; font-size: .76rem; }
+}

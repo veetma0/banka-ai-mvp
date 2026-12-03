@@ -16,20 +16,15 @@ export function trendOrder(a, b) {
 }
 
 export function poster(g, esc, { rank = false } = {}) {
-  const style =
-    g.tags?.includes('пиксельная графика') || /terraria|stardew|isaac|geometry|bloons/.test(g.id)
-      ? 'arcade'
-      : /elden|baldurs|diablo|skyrim|slay|warhammer|red-dead|kingdom-come|naraka|valheim|hades/.test(g.id)
-        ? 'fantasy'
-        : /cyberpunk|portal|apex|battlefield|counter|raiders|warframe|helldivers|delta-force|rainbow|overwatch/.test(
-              g.id,
-            )
-          ? 'tech'
-          : 'screen';
-  return `<img src="${esc(g.image)}" alt="" loading="lazy" decoding="async"><span class="poster-shade"></span><span class="poster-type ${style}" aria-hidden="true">${esc(g.title)}</span>${rank && g.trend?.rank ? `<span class="poster-rank">#${g.trend.rank} Steam</span>` : ''}`;
+  const position = rank && g.trend?.rank;
+  return `<img src="${esc(g.image)}" alt="" loading="lazy" decoding="async">
+    ${position ? `<span class="poster-rank" aria-label="Место в чарте Steam: ${position}"><b>№ ${position}</b> Steam</span>` : ''}`;
 }
-function intro(mode) {
-  return `<div class="hub-intro"><div class="hub-art" role="img" aria-label="Прозрачная фиолетовая игровая консоль с лаймовыми глазами на экране"></div><div class="intro-copy"><span class="kicker"><i class="signal"></i> BANKA / Игровой напарник</span><h1>${mode === 'guide' ? 'Где<br><em>застрял?</em>' : 'Во что<br><em>поиграем?</em>'}</h1><p>${mode === 'guide' ? 'Разберём сложный момент<br>шаг за шагом.' : 'Скажи, что зашло.<br>Подберём следующую игру.'}</p></div></div>`;
+function intro(guide) {
+  return `<header class="station-intro">
+    <h1>${guide ? 'Где <em>застрял?</em>' : 'Во что <em>поиграем?</em>'}</h1>
+    <p>${guide ? 'Разберём сложный момент в игре шаг за шагом.' : 'Найдём следующую игру под твой ПК, компанию и бюджет.'}</p>
+  </header>`;
 }
 function currentGuideGame(state) {
   const last = state.history.findLast((turn) => turn.role === 'assistant')?.reply;
@@ -48,17 +43,35 @@ function assistant(state, esc) {
         ['game', 'Первый босс', 'Как победить Маргита в Elden Ring?'],
       ];
   const buttons = guide ? studyPrompts : hints;
-  return `<section class="launchpad" aria-label="Игровой помощник">${intro(hubState.mode)}<div class="workbench"><div class="workbench-top"><span class="console-label">${ic('sparkles', 17)} BANKA AI</span>${state.history.length ? '<a href="#chat" class="history-link">Мой диалог ↗</a>' : ''}</div><div class="mode-switch" aria-label="Задача помощника">${[
-    ['pick', 'game', 'Подобрать игру'],
-    ['guide', 'book', 'Помочь пройти'],
-  ]
-    .map(
-      ([key, icon, title]) =>
-        `<button data-hub-mode="${key}" aria-pressed="${hubState.mode === key}">${ic(icon, 16)}${title}</button>`,
-    )
-    .join(
-      '',
-    )}</div><form class="desk-form" data-prompt="hub"><label class="desk-label" for="hub-question">${guide ? 'На каком моменте нужна помощь?' : 'Во что хочется сыграть?'}</label><div class="desk-input"><textarea id="hub-question" name="message" rows="2" required maxlength="700" placeholder="${guide ? (game ? 'Например, я уже у двери. Что делать дальше?' : 'Например, как открыть дверь с Золотым когтем в Skyrim?') : 'Например, что-то похожее на Cyberpunk, до 2 000 ₽ для ПК'}">${esc(hubState[hubState.mode])}</textarea><div class="desk-toolbar"><span>${ic(guide ? 'book' : 'sliders', 14)} ${guide ? esc(game?.title || 'Определю игру по вопросу') : 'С учётом профиля'}</span><button class="desk-send">${guide ? 'Спросить' : 'Подобрать'} ${ic('arrow', 17)}</button></div></div></form>${buttons.length ? `<div class="desk-hints">${buttons.map(([icon, title, q]) => `<button data-example="${esc(q)}" title="${esc(q)}">${ic(icon, 13)}${esc(title)}</button>`).join('')}</div>` : ''}</div></section>`;
+  const placeholder = guide
+    ? (game ? 'Я уже у двери. Что делать дальше?' : 'Как открыть дверь с Золотым когтем в Skyrim?')
+    : 'Например, кооператив на двоих до 1 500 ₽';
+  const modes = [
+    ['pick', 'game', 'Подбор игры'],
+    ['guide', 'book', 'Прохождение'],
+  ];
+  return `<section class="play-station" aria-label="Игровой помощник">
+    <div class="station-body">
+      ${intro(guide)}
+      <div class="station-nav">
+        <div class="station-modes" role="group" aria-label="Задача помощника">${modes.map(([key, icon, title]) =>
+          `<button type="button" data-hub-mode="${key}" aria-pressed="${hubState.mode === key}">${ic(icon,17)}${title}</button>`
+        ).join('')}</div>
+        ${state.history.length ? `<a href="#chat" class="station-history">${ic('history',15)}Мой диалог</a>` : ''}
+      </div>
+      <form class="station-form" data-prompt="hub">
+        <label class="station-hidden" for="hub-question">${guide ? 'На каком моменте нужна помощь?' : 'Во что хочется сыграть?'}</label>
+        <textarea id="hub-question" name="message" rows="2" required maxlength="700" placeholder="${placeholder}">${esc(hubState[hubState.mode])}</textarea>
+        <div class="station-bar">
+          <span class="station-context">${ic(guide ? 'focus' : 'sliders',15)}${guide ? esc(game?.title || 'Определю игру по вопросу') : 'С учётом профиля'}</span>
+          <button type="submit" class="station-send">${guide ? 'Спросить' : 'Подобрать'}${ic('send',16)}</button>
+        </div>
+      </form>
+      ${buttons.length ? `<div class="station-examples" role="group" aria-label="Примеры запросов">${buttons.map(([icon, title, q]) =>
+        `<button type="button" data-example="${esc(q)}" title="${esc(q)}">${ic(icon,14)}${esc(title)}</button>`
+      ).join('')}</div>` : ''}
+    </div>
+  </section>`;
 }
 const ranked = (state) => state.games.filter((g) => g.trend).sort(trendOrder);
 export function shelfContents(state, card) {
@@ -187,7 +200,7 @@ export function stepQueue(state, id) {
 export function discoveryMarkup(state, esc) {
   const q = dailyQueue(state),
     g = state.games.find((g) => g.id === q.ids[q.index]);
-  return `<a class="back" href="#home">${ic('back', 15)} Главная</a><div class="page-head"><div><span class="shelf-kicker">DISCOVERY</span><h1>Открытия дня</h1><p>Листай подборку. Сохраняй то, во что хочется сыграть.</p></div></div>${
+  return `<a class="back" href="#home">${ic('back', 15)} Главная</a><div class="page-head"><div><h1>Открытия дня</h1><p>Листай подборку. Сохраняй то, во что хочется сыграть.</p></div></div>${
     g
       ? `<article class="discover"><div class="discover-cover">${poster(g, esc)}</div><div class="discover-copy"><span class="mini-label">Игра ${q.index + 1} из ${q.ids.length}</span><div class="queue-progress">${q.ids.map((_, i) => `<i class="${i <= q.index ? 'done' : ''}"></i>`).join('')}</div><h2>${esc(g.title)}</h2><p>${esc(g.summary)}</p><div class="tags">${[
           ...g.genres,

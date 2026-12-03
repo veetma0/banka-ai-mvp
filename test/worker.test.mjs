@@ -95,6 +95,23 @@ test('D1 session persists preferences, demo shelf, chat history and payment even
   assert.equal((await call('/api/logout', 'POST')).body.favorites.length, 0);
 });
 
+test('avatar survives preference edits and account switches, stays private and can be removed', async (t) => {
+  const { client, sqlite } = await fixture();
+  t.after(() => sqlite.close());
+  const call = client();
+  const avatar = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AH//Z';
+  assert.equal((await call('/api/profile', 'PATCH', { avatar })).body.profile.avatar, avatar);
+  assert.equal((await call('/api/profile', 'PATCH', { platform: 'PC' })).body.profile.avatar, avatar);
+  for (const invalid of ['https://other.invalid/image.jpg', 'data:image/jpeg;base64,/9j/AA==', avatar + 'A'.repeat(12000)]) {
+    assert.equal((await call('/api/profile', 'PATCH', { avatar: invalid })).status, 400);
+  }
+  assert.equal((await call('/api/bootstrap')).body.profile.avatar, avatar);
+  assert.equal((await client()('/api/bootstrap')).body.profile.avatar, '');
+  assert.equal((await call('/api/login', 'POST', { username:'admin', password:'admin' })).body.profile.avatar, '');
+  assert.equal((await call('/api/logout', 'POST')).body.profile.avatar, avatar);
+  assert.equal((await call('/api/profile', 'PATCH', { avatar: '' })).body.profile.avatar, '');
+});
+
 test('D1 never reserves model calls beyond the daily budget', async (t) => {
   const { client, sqlite } = await fixture({
     COMETAPI_KEY: 'local-test-placeholder',

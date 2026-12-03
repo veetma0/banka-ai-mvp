@@ -1,6 +1,6 @@
 // Shared by the Node/SQLite server and the hosted Worker adapter.
 export const demoGames = ['gta-vi', 'dishonored-2', 'cyberpunk-2077', 'it-takes-two', 'hades', 'elden-ring', 'portal-2'];
-export const defaultProfile = () => ({platform: '', genres: [], played: [], budget: null, players: null, hours: null, hardware: '', playing:''});
+export const defaultProfile = () => ({platform: '', genres: [], played: [], budget: null, players: null, hours: null, hardware: '', playing:'', avatar:''});
 
 export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -14,6 +14,16 @@ export function editProfile(profile, changes) {
   const next = {...profile};
   for (const [field,value] of Object.entries(changes)) {
     switch (field) {
+      case 'avatar': {
+        if (value === '') { next.avatar = ''; break; }
+        if (typeof value !== 'string' || value.length > 12000 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value))
+          fail(400,'Выберите корректное фото профиля.');
+        const encoded = value.slice('data:image/jpeg;base64,'.length);
+        if (encoded.length % 4 !== 0 || !atob(encoded).endsWith('\xff\xd9'))
+          fail(400,'Не удалось прочитать фото профиля.');
+        next.avatar = value;
+        break;
+      }
       case 'playing':
         next.playing = boundedText(value,100);
         break;
