@@ -1,0 +1,448 @@
+From 7da353e1925873135f581c53ce76f45d276ce731 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 3 Dec 2026 22:48:21 +0300
+Subject: [PATCH] Chat: compact messenger layout
+
+- Narrow 760px column, user bubbles right, companion bubbles left with avatar
+- Recommendations as compact attachments: 64px cover, two-line reason, price and small actions
+- Smaller type throughout, single-line quick replies, pill composer with round send button
+- Mobile: full-width thread without frame
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Lg3XWvne7NjwJtWF9nYorQ
+---
+ README.md               |   1 +
+ public/chat-compact.css | 313 ++++++++++++++++++++++++++++++++++++++++
+ public/chat.js          |  45 +++---
+ public/index.html       |   1 +
+ 4 files changed, 340 insertions(+), 20 deletions(-)
+ create mode 100644 public/chat-compact.css
+
+diff --git a/README.md b/README.md
+index 27b048a..fc6879d 100644
+--- a/README.md
++++ b/README.md
+@@ -44,6 +44,7 @@
+ 
+ - **Окно сообщения ИИ на главной** оформлено как диалог: приветствие напарника, статус «онлайн», меняющиеся примеры запросов, шкала заполненности профиля и серия ежедневных визитов.
+ - **Ответ напарника** выводится в пузыре с меткой режима («AI-ответ», «Проверенный гайд», «Подбор по каталогу»). Источник гайда показан сразу под текстом, шаги прохождения отмечены шкалой. У каждой рекомендации есть блок «Почему подойдёт», у первой — «Лучшее совпадение».
++- **Чат в стиле мессенджера:** узкая колонка, сообщения игрока справа, ответы напарника слева в компактных пузырях. Игры приходят как небольшие вложения с обложкой 64×64, причиной выбора в две строки, ценой и короткими кнопками. Быстрые ответы — строка чипов, поле ввода — одна строка с круглой кнопкой отправки.
+ - **Оценка ответа** «Ответ помог?» передаётся в аналитику событиями `answer_helpful` и `answer_unhelpful`.
+ - **Качество ответов:** сиквелы и спин-оффы, которых нет в каталоге, больше не подменяются похожей игрой («Hollow Knight Silksong», «Elden Ring Nightreign»). Сюжетный подбор ставит повествовательные игры выше PvP-шутеров с побочной кампанией. Приветствие, благодарность и случайный набор символов получают понятный ответ, а не вопрос «О какой игре речь?».
+ 
+diff --git a/public/chat-compact.css b/public/chat-compact.css
+new file mode 100644
+index 0000000..64fa168
+--- /dev/null
++++ b/public/chat-compact.css
+@@ -0,0 +1,313 @@
++/* Messenger-style chat: narrow column, small bubbles, compact game attachments. Loaded last. */
++
++section.chat-shell.companion {
++  max-width: 760px;
++}
++.companion {
++  --chat-font: .92rem;
++  --bubble-bot: #222326;
++  --bubble-me: #2c3b20;
++  max-width: 760px;
++  margin-inline: auto;
++}
++
++/* Header */
++.companion .companion-header { align-items: center; gap: 10px; margin-bottom: 8px; padding-bottom: 10px; }
++.companion .companion-header h1,
++.companion.has-history .companion-header h1 { font-size: clamp(1.15rem, 1.6vw, 1.35rem); letter-spacing: -.02em; }
++.companion .companion-focus { font-size: .78rem; gap: 6px; margin-top: 3px; }
++.companion .companion-focus img { width: 28px; height: 18px; border-radius: 3px; }
++.companion .companion-header-actions { gap: 6px; }
++.companion .companion-header-actions :is(button, .secondary) {
++  min-height: 32px;
++  padding: 4px 10px;
++  border-radius: 8px;
++  font-size: .78rem;
++}
++.companion .companion-status,
++.companion.has-history .companion-status {
++  margin: 0 0 6px;
++  padding: 3px 10px;
++  border: 0;
++  border-radius: 999px;
++  background: #1d1e21;
++  color: #9d9f99;
++  font-size: .72rem;
++  width: fit-content;
++  margin-inline: auto;
++}
++
++/* Thread */
++.companion .companion-thread {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++}
++.companion.has-history .companion-thread {
++  padding: 14px 12px 16px;
++  border: 1px solid #26272a;
++  border-radius: 16px;
++  background:
++    radial-gradient(circle at 15% 10%, #c0f66a08, transparent 40%),
++    radial-gradient(circle at 85% 80%, #b193ff0a, transparent 45%),
++    #131416;
++}
++
++/* My message */
++.companion .companion-mine {
++  align-self: flex-end;
++  max-width: min(75%, 480px);
++  padding: 7px 12px;
++  border: 0;
++  border-radius: 16px 16px 4px 16px;
++  background: var(--bubble-me);
++  color: #eef4e2;
++}
++.companion .companion-mine p { font-size: var(--chat-font); line-height: 1.42; }
++
++/* Bot message */
++.companion .companion-response {
++  display: flex;
++  align-items: flex-end;
++  gap: 7px;
++  max-width: 100%;
++}
++.companion .companion-avatar {
++  flex: none;
++  width: 28px;
++  height: 28px;
++  border-radius: 50%;
++}
++.companion .companion-avatar .companion-mark { width: 17px; height: 17px; }
++.companion .companion-msg { min-width: 0; max-width: min(88%, 600px); }
++.companion .companion-bubble {
++  max-width: none;
++  padding: 8px 12px 9px;
++  border: 0;
++  border-radius: 16px 16px 16px 4px;
++  background: var(--bubble-bot);
++  box-shadow: none;
++}
++.companion .companion-clarify .companion-bubble { background: #27241c; border: 0; }
++.companion .companion-byline {
++  gap: 6px;
++  margin: 0 0 3px;
++  font-size: .74rem;
++  letter-spacing: .01em;
++}
++.companion .companion-byline strong { color: var(--lime); }
++.companion .companion-mode { padding: 1px 6px; font-size: .62rem; }
++.companion .companion-share {
++  min-height: 24px;
++  padding: 2px 7px;
++  border-radius: 999px;
++  font-size: .7rem;
++  border-color: #3a3c40;
++}
++@media (pointer: coarse) { .companion .companion-share { min-height: 32px; } }
++.companion .companion-flag { margin-bottom: 4px; padding: 1px 7px; font-size: .66rem; }
++.companion .companion-answer-text,
++.companion .companion-bubble .companion-answer-text {
++  max-width: none;
++  font-size: var(--chat-font);
++  line-height: 1.45;
++  color: #ebebe6;
++}
++
++/* Guide steps */
++.companion .companion-step > div { gap: 8px; }
++.companion .companion-step strong { font-size: .86rem; }
++.companion .companion-step span { font-size: .72rem; }
++.companion .companion-step-dots { gap: 3px; margin: 6px 0 7px; }
++.companion .companion-step-dots i { height: 3px; }
++
++/* Sources */
++.companion .companion-sources { gap: 4px 6px; margin-top: 7px; padding-top: 6px; border-top-color: #303236; font-size: .7rem; }
++.companion .companion-sources a { min-height: 22px; padding: 1px 8px; }
++
++/* Game attachments */
++.companion .companion-games {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr);
++  gap: 6px;
++  margin: 8px 0 2px;
++}
++.companion .companion-game,
++.companion .companion-games .companion-game:first-child {
++  display: grid;
++  grid-template-columns: 64px minmax(0, 1fr);
++  gap: 10px;
++  padding: 7px;
++  border: 1px solid #303236;
++  border-radius: 12px;
++  background: #1a1b1d;
++  transform: none;
++  box-shadow: none;
++}
++.companion .companion-game:hover { border-color: #4b5538; transform: none; box-shadow: none; }
++.companion .companion-thumb { display: block; width: 64px; height: 64px; border-radius: 8px; overflow: hidden; background: #26272a; }
++.companion .companion-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
++.companion .companion-game-body { padding: 0; display: block; min-width: 0; }
++.companion .companion-game-head { display: flex; align-items: flex-start; gap: 6px; }
++.companion .companion-game-head h3,
++.companion .companion-game-body h3 {
++  flex: 1;
++  min-width: 0;
++  margin: 0;
++  font: 700 .9rem/1.25 -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
++  letter-spacing: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.companion .companion-game-head .save {
++  position: static;
++  flex: none;
++  display: grid;
++  place-items: center;
++  width: 26px;
++  height: 26px;
++  padding: 0;
++  border: 1px solid #3a3c40;
++  border-radius: 7px;
++  background: transparent;
++}
++.companion .companion-genre { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: .68rem; color: #9b9ca0; }
++.companion .companion-best {
++  padding: 0 5px;
++  border-radius: 4px;
++  background: #2f3a1f;
++  color: var(--lime);
++  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
++  font-weight: 650;
++  white-space: nowrap;
++}
++.companion .companion-genre { flex-wrap: wrap; row-gap: 2px; }
++.companion .companion-why {
++  width: auto;
++  margin: 3px 0 0;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  color: #c9cac4;
++  font-size: .78rem;
++  line-height: 1.38;
++  display: -webkit-box;
++  -webkit-line-clamp: 2;
++  -webkit-box-orient: vertical;
++  overflow: hidden;
++}
++.companion .companion-game-foot {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 5px 8px;
++  margin-top: 6px;
++}
++.companion .companion-game-foot .deal { margin: 0; gap: 4px; font-size: .74rem; }
++.companion .companion-game-foot .deal-tag { padding: 1px 4px; font-size: .62rem; }
++.companion .companion-game-foot .price-note { margin: 0; font-size: .74rem; }
++.companion .companion-game-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 4px;
++  width: auto;
++  margin: 0 0 0 auto;
++  padding: 0;
++  border: 0;
++}
++.companion .companion-game-actions :is(.companion-detail, .companion-guide, .companion-store) {
++  flex: none;
++  min-height: 26px;
++  margin: 0;
++  padding: 2px 8px;
++  border-radius: 7px;
++  font-size: .72rem;
++  font-weight: 650;
++  gap: 4px;
++}
++.companion .companion-game-actions .companion-store { background: #d6f690; color: #1d2710; }
++.companion .companion-game-actions .companion-detail:not(.companion-store) { background: #2c2d30; color: #e6e6e1; }
++.companion .companion-game-actions .companion-guide { border: 1px solid #4a4259; background: transparent; }
++
++/* Below the bubble */
++.companion .companion-nudge { margin: 5px 0 0; padding: 5px 9px; font-size: .74rem; border-radius: 10px; }
++.companion .companion-feedback { margin: 4px 0 0 4px; gap: 4px; font-size: .72rem; }
++.companion .companion-feedback button { width: 24px; height: 24px; border-radius: 6px; }
++.companion .companion-feedback .icon { width: 13px; height: 13px; }
++.companion .companion-mini { min-height: 24px; padding: 1px 8px; font-size: .72rem; }
++
++/* Waiting */
++.companion .companion-wait { align-items: flex-end; gap: 7px; }
++.companion .companion-wait-copy { display: flex; align-items: center; gap: 8px; max-width: none; width: fit-content; font-size: .82rem; }
++.companion .companion-wait-copy .typing { margin: 0; }
++
++/* Quick replies */
++.companion .companion-follow,
++.companion.has-history .companion-follow {
++  display: flex;
++  flex-wrap: nowrap;
++  gap: 6px;
++  margin: 8px 0 0;
++  overflow-x: auto;
++  scrollbar-width: none;
++  padding-bottom: 2px;
++}
++.companion .companion-follow::-webkit-scrollbar { display: none; }
++.companion .companion-suggestion {
++  flex: none;
++  min-height: 30px;
++  padding: 4px 11px;
++  border-radius: 999px;
++  font-size: .78rem;
++  font-weight: 600;
++  white-space: nowrap;
++}
++.companion .companion-suggestion .icon { display: none; }
++
++/* Composer: one pill line with a round send button */
++.companion .chat-composer.companion-composer,
++.companion.has-history .companion-composer { margin: 0; padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
++.companion .thread-form {
++  display: flex;
++  align-items: flex-end;
++  gap: 8px;
++  padding: 5px 5px 5px 15px;
++  border-radius: 22px;
++}
++.companion .thread-form textarea { flex: 1; padding: 7px 0; font-size: var(--chat-font); line-height: 1.4; max-height: 8em; }
++.companion .thread-tools { display: contents; }
++.companion .thread-line-hint { display: none; }
++.companion .thread-form .station-send {
++  width: 36px;
++  min-width: 36px;
++  min-height: 36px;
++  height: 36px;
++  padding: 0;
++  border-radius: 50%;
++  box-shadow: none;
++}
++.companion .thread-form .station-send span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
++
++/* Empty chat */
++.companion .companion-welcome h2 { font-size: clamp(1.4rem, 2.6vw, 1.9rem); }
++.companion .companion-welcome p { font-size: .88rem; margin-top: 4px; }
++.companion .companion-starters { gap: 6px; }
++.companion .companion-starters button { min-height: 40px; padding: 4px 12px 4px 6px; font-size: .86rem; border-radius: 12px; }
++.companion .starter-symbol { flex-basis: 28px; height: 28px; }
++
++@media (max-width: 759px) {
++  .companion { --chat-font: .9rem; }
++  .companion .companion-header { margin-bottom: 4px; padding-bottom: 6px; }
++  .companion .companion-header-actions :is(button, .secondary) span { display: none; }
++  .companion.has-history .companion-thread { padding: 8px 0 12px; border: 0; border-radius: 0; background: transparent; }
++  .companion .companion-msg { max-width: calc(100% - 35px); }
++  .companion .companion-avatar { width: 26px; height: 26px; }
++  .companion .companion-mine { max-width: 82%; }
++  .companion .companion-game,
++  .companion .companion-games .companion-game:first-child { grid-template-columns: 56px minmax(0, 1fr); gap: 8px; }
++  .companion .companion-thumb { width: 56px; height: 56px; }
++  .companion .companion-game-actions { margin-left: 0; }
++  .companion .companion-game-foot { gap: 5px; }
++}
+diff --git a/public/chat.js b/public/chat.js
+index 3b6e1ad..5a5a1ff 100644
+--- a/public/chat.js
++++ b/public/chat.js
+@@ -1,5 +1,4 @@
+ import { offerMarkup } from './offers.js';
+-import { poster } from './hub.js';
+ import { purchaseOptions, walletUrl } from './wallets.js';
+ 
+ const fallbackCopy = {
+@@ -131,15 +130,18 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
+     const saved = state.favorites?.includes(game.id) || false;
+     const {platform, wallet, freeStore} = purchaseOptions(game, requestedPlatform);
+     const details = gameUrl(game, platform);
+-    const store = wallet ? `<a class="companion-detail companion-store" href="${esc(walletUrl(wallet,game.id))}" data-handoff="${id}" target="_blank" rel="noreferrer" aria-label="${esc(wallet.action)} через BANKA PAY, ${esc(game.title)}">${ic('wallet',15)} ${esc(wallet.action)} ${ic('external',12)}</a>` :
++    const store = wallet ? `<a class="companion-detail companion-store" href="${esc(walletUrl(wallet,game.id))}" data-handoff="${id}" target="_blank" rel="noreferrer" aria-label="${esc(wallet.action)} через BANKA PAY, ${esc(game.title)}">${ic('wallet',13)} ${esc(wallet.action)}</a>` :
+       freeStore ? `<a class="companion-detail companion-store" href="${esc(freeStore.url)}" target="_blank" rel="noreferrer">${esc(freeStore.label)} ${ic('external',12)}</a>` : '';
+     return `<article class="companion-game">
+-      <div class="companion-cover"><a href="${details}" aria-label="Подробнее об игре ${esc(game.title)}">${poster(game,esc)}</a>
+-      <button type="button" class="save ${saved ? 'saved' : ''}" aria-label="${saved ? 'Убрать из избранного' : 'В избранное'}: ${esc(game.title)}" aria-pressed="${saved}" data-save="${id}">${ic('bookmark',16)}</button></div>
+-      <div class="companion-game-body"><div class="companion-genre">${esc((game.genres || []).slice(0,2).join(' · '))}</div>
+-      <h3><a href="${details}">${esc(game.title)}</a></h3>${rec.reason ? `<div class="companion-why"><span>${ic('sparkles',13)} ${index === 0 ? 'Лучшее совпадение' : 'Почему подойдёт'}</span><p>${esc(rec.reason)}</p></div>` : ''}
+-      ${offerMarkup(game,{compact:true})}
+-      <div class="companion-game-actions">${store}<div class="companion-game-links"><a class="companion-detail" href="${details}">Об игре ${ic('right',13)}</a>${game.guides?.length ? `<button type="button" class="companion-guide" data-open-guide="${id}" ${lock} aria-label="Гайд по ${esc(game.title)}">${ic('book',14)} Гайд</button>` : ''}</div></div>
++      <a class="companion-thumb" href="${details}" aria-label="Подробнее об игре ${esc(game.title)}"><img src="${esc(game.image)}" alt="" loading="lazy" decoding="async"></a>
++      <div class="companion-game-body">
++        <div class="companion-game-head"><h3><a href="${details}">${esc(game.title)}</a></h3>
++          <button type="button" class="save ${saved ? 'saved' : ''}" aria-label="${saved ? 'Убрать из избранного' : 'В избранное'}: ${esc(game.title)}" aria-pressed="${saved}" data-save="${id}">${ic('bookmark',15)}</button></div>
++        <div class="companion-genre">${index === 0 ? '<span class="companion-best">Лучшее совпадение</span>' : ''}${esc((game.genres || []).slice(0,2).join(' · '))}</div>
++        ${rec.reason ? `<p class="companion-why">${esc(rec.reason)}</p>` : ''}
++        <div class="companion-game-foot">${offerMarkup(game,{compact:true})}
++          <div class="companion-game-actions">${store}<a class="companion-detail" href="${details}">Об игре</a>${game.guides?.length ? `<button type="button" class="companion-guide" data-open-guide="${id}" ${lock} aria-label="Гайд по ${esc(game.title)}">${ic('book',13)} Гайд</button>` : ''}</div>
++        </div>
+       </div></article>`;
+   }
+   function guideText(text, reply) {
+@@ -176,22 +178,25 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
+     const suggested = Array.isArray(reply.recommendations) ? reply.recommendations : [];
+     const knownRecs = suggested.filter(rec => rec && getGame(rec.id));
+     const recs = knownRecs.map((rec, i) => recommendation(rec, reply.platform ?? state.profile?.platform, i)).join('');
+-    const share = recs && knownRecs.length <= 3 ? `<button type="button" class="companion-share" data-share-picks="${esc(knownRecs.map(rec => rec.id).join(','))}">${ic('share',16)} <span>Поделиться подборкой</span></button>` : '';
++    const share = recs && knownRecs.length <= 3 ? `<button type="button" class="companion-share" data-share-picks="${esc(knownRecs.map(rec => rec.id).join(','))}">${ic('share',13)} <span>Поделиться</span></button>` : '';
+     const missing = reply.progress?.unverified || reply.type === 'clarification' || (reply.type === 'recommendations' && !recs);
+     const [modeKind, modeText] = modeLabel(reply);
+     const nudge = latest && recs && !(state.favorites || []).length
+-      ? `<p class="companion-nudge">${ic('bookmark',14)} Сохрани понравившуюся игру — она появится на главной, а напарник учтёт её в следующих подборках.</p>` : '';
++      ? `<p class="companion-nudge">${ic('bookmark',14)} Сохрани понравившуюся игру — её будет легко найти в «Избранном» и на главной.</p>` : '';
+     return `<article class="companion-response ${missing ? 'companion-clarify' : ''}${latest ? ' is-latest' : ''}" aria-label="Ответ BANKA AI">
+-      <div class="companion-byline"><span class="companion-avatar">${mark}</span><strong>BANKA AI</strong><span class="companion-mode is-${modeKind}">${esc(modeText)}</span>${share}</div>
+-      <div class="companion-bubble">
+-        ${missing && reply.type !== 'recommendations' ? `<span class="companion-flag">${ic('info',13)} Нужны детали</span>` : ''}
+-        ${guideText(String(reply.text || message.text || ''),reply)}
+-        ${inlineSources(reply)}
++      <span class="companion-avatar" aria-hidden="true">${mark}</span>
++      <div class="companion-msg">
++        <div class="companion-bubble">
++          <div class="companion-byline"><strong>BANKA AI</strong><span class="companion-mode is-${modeKind}">${esc(modeText)}</span>${share}</div>
++          ${missing && reply.type !== 'recommendations' ? `<span class="companion-flag">${ic('info',12)} Нужны детали</span>` : ''}
++          ${guideText(String(reply.text || message.text || ''),reply)}
++          ${recs ? `<div class="companion-games" aria-label="Подходящие игры">${recs}</div>` : ''}
++          ${suggested.length > knownRecs.length ? '<p class="companion-answer-text">В подборке есть игры, для которых не загрузились карточки. <button class="text-link" type="button" data-action="reload">Обновить каталог</button></p>' : ''}
++          ${inlineSources(reply)}
++        </div>
++        ${nudge}
++        ${latest && !missing ? feedback(reply) : ''}
+       </div>
+-      ${recs ? `<div class="companion-games" aria-label="Подходящие игры">${recs}</div>` : ''}
+-      ${suggested.length > knownRecs.length ? '<p class="companion-answer-text">В подборке есть игры, для которых не загрузились карточки. <button class="text-link" type="button" data-action="reload">Обновить каталог</button></p>' : ''}
+-      ${nudge}
+-      ${latest && !missing ? feedback(reply) : ''}
+     </article>`;
+   }
+   const starter = `<div class="companion-welcome"><div>
+@@ -216,7 +221,7 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
+   });
+   const about = !pending && !chatError && materials.length > 0;
+   const fallback = !pending && !chatError && previous?.mode === 'catalog' && fallbackCopy[previous.fallbackReason];
+-  const waiting = pending ? `${mine(pending.message)}<article class="companion-response companion-wait" role="status"><span class="companion-avatar is-thinking">${mark}</span><div class="companion-wait-copy"><span>${pending.mode === 'guide' ? 'Сверяю гайд с источниками' : 'Подбираю игры под твои условия'}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span><div class="companion-skeleton" aria-hidden="true"><b></b><b></b><b></b></div></div></article>` : '';
++  const waiting = pending ? `${mine(pending.message)}<article class="companion-response companion-wait" role="status"><span class="companion-avatar is-thinking" aria-hidden="true">${mark}</span><div class="companion-wait-copy companion-bubble"><span>${pending.mode === 'guide' ? 'Сверяю гайд с источниками' : 'Подбираю игры под твои условия'}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div></article>` : '';
+   const error = chatError ? `<div class="error-box" role="alert">${esc(chatError)}${failedRequest ? '<div class="retry-area"><button type="button" class="secondary" data-action="retry-chat">Повторить запрос</button></div>' : ''}</div>` : '';
+ 
+   root.innerHTML = `<section class="chat-shell companion${hasConversation ? ' has-history' : ''}">
+diff --git a/public/index.html b/public/index.html
+index 06e93be..ff3554f 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -13,6 +13,7 @@
+   <link rel="stylesheet" href="/games.css">
+   <link rel="stylesheet" href="/profile.css">
+   <link rel="stylesheet" href="/engage.css">
++  <link rel="stylesheet" href="/chat-compact.css">
+   <script type="module" src="/app.js"></script>
+ </head>
+ <body>
+-- 
+2.43.0
+
