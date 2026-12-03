@@ -1,7 +1,9 @@
 name: Publish project source tree
 on:
   push:
+    branches: [main]
     paths:
+      - 'banka-source.tar.gz'
       - '.github/workflows/unpack-source.yml'
 permissions:
   contents: write
@@ -20,6 +22,7 @@ jobs:
           test -f banka-source.tar.gz || exit 0
           tar -xzf banka-source.tar.gz
           rm banka-source.tar.gz
+          npm ci
           npm test
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
