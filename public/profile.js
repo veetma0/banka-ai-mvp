@@ -29,6 +29,7 @@ export function showProfile({state, api, openDialog, closeModal, refresh, toast,
       <strong>Мои предпочтения</strong>
       <div class="form-grid">
         <label class="form-field"><span>Игровая платформа</span><select name="platform"><option value="">Любая</option>${platforms.map(p => `<option value="${esc(p)}" ${profile.platform === p ? 'selected' : ''}>${esc(p === 'PC' ? 'ПК (Windows)' : p)}</option>`).join('')}</select></label>
+        <label class="form-field"><span>Сейчас играю</span><select name="playing"><option value="">Не выбрано</option>${[...titles].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([id,title])=>`<option value="${esc(id)}" ${id===profile.playing?'selected':''}>${esc(title)}</option>`).join('')}</select></label>
         ${numeric('players','Количество игроков',1,256,'Любое')}
         ${numeric('budget','Бюджет, до ₽',0,1000000,'Без ограничения')}
         ${numeric('hours','Прохождение, до часов',1,5000,'Любая длительность')}
@@ -95,7 +96,7 @@ export function showProfile({state, api, openDialog, closeModal, refresh, toast,
     const fields = new FormData(form);
     const number = name => fields.get(name) === '' ? null : Number(fields.get(name));
     const changes = {
-      platform: fields.get('platform'), genres: fields.getAll('genres'), played: fields.getAll('played'),
+      playing: fields.get('playing'), platform: fields.get('platform'), genres: fields.getAll('genres'), played: fields.getAll('played'),
       players: number('players'), budget: number('budget'), hours: number('hours'), hardware: fields.get('hardware').trim()
     };
     void submit(() => api('profile','PATCH',changes), 'Предпочтения сохранены');

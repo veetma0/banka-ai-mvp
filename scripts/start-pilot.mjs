@@ -9,8 +9,7 @@ const dataDir = resolve(root, process.env.DATA_DIR || '.data');
 const reportFile = resolve(dataDir, 'model-trial-report.json');
 
 async function selectModel() {
-  if (!process.argv.includes('--select-model') || !process.env.COMETAPI_KEY || process.env.COMETAPI_MODEL)
-    return;
+  if (!process.argv.includes('--select-model') || !process.env.COMETAPI_KEY) return;
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   let report;
   try {
@@ -72,6 +71,8 @@ async function selectModel() {
       rows.map((r) => [r.id, r.score, r.totalCases, r.medianMs]),
     );
   }
+  // Explicit serving settings take precedence after the trial has been recorded.
+  if (process.env.COMETAPI_MODEL) return;
   const winner = report.selected;
   if (
     winner &&

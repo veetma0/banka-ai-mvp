@@ -45,6 +45,7 @@ const replace = (needle, value) => {
   html = html.replace(needle, () => value);
 };
 replace('<link rel="stylesheet" href="/style.css">', '<style>' + css + '\n#offline-note{display:block;color:#a6a4ae;text-align:center;padding:5px 16px 7px;background:#151419;font-size:12px;line-height:1.35;letter-spacing:.01em}</style>');
+for (const name of ['hub','companion']) replace('<link rel="stylesheet" href="/'+name+'.css">', '<style>'+inlineAssets(await read('public/'+name+'.css'))+'</style>');
 replace('<script type="module" src="/app.js"></script>', '');
 replace('<body>', '<body><div id="offline-note">Автономный каталог · без подключения к AI</div>');
 replace('BANKA PAY <span aria-hidden="true">↗</span>', 'BANKA PAY (онлайн) <span aria-hidden="true">↗</span>');

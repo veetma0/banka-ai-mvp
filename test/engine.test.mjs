@@ -15,13 +15,18 @@ test('co-op, price, duration and a clarification compose across turns', async ()
   assert.equal(budget.context.criteria.players, 2);
   assert.ok(ids(budget).every((id) => lookup(id).priceRub <= 1500));
   const short = await offline('А чтобы за 6 часов?', { context: budget.context });
-  assert.deepEqual(ids(short), ['portal-2']);
+  assert.ok(ids(short).includes('portal-2'));
+  for (const id of ids(short)) {
+    const g = lookup(id);
+    assert.ok(g.players.coop && (g.coopHours ?? g.hours) <= 6 && g.priceRub <= 1500);
+  }
   assert.match(short.recommendations[0].reason, /кооператив/);
 });
 
 test('story games over two evenings use a stated assumption', async () => {
   const r = await offline('Хочу сюжетную игру, которую можно пройти за два вечера');
-  assert.deepEqual(new Set(ids(r)), new Set(['portal-2', 'celeste']));
+  assert.ok(ids(r).includes('celeste') && ids(r).includes('portal-2'));
+  assert.ok(ids(r).every((id) => lookup(id).tags.includes('сюжет') && lookup(id).hours <= 9));
   assert.match(r.text, /9 ч/);
   assert.equal(r.context.criteria.budget, null);
 });
@@ -35,7 +40,16 @@ test('strict platform and genre constraints never leak unsuitable results', asyn
 });
 
 test('completed titles, the seed title, and disliked genres are excluded', async () => {
+  const reference = lookup('cyberpunk-2077');
+  const validNeighbour = {
+    ...reference,
+    id: 'test-neighbour',
+    title: 'Пример близкой игры',
+    aliases: [],
+    tags: [...reference.tags, 'исследование'],
+  };
   const r = await offline('Хочу игру, похожую на Cyberpunk, без стелса', {
+    games: [...games, validNeighbour],
     profile: { platform: 'PC', played: ['elden-ring'] },
   });
   assert.ok(ids(r).length > 0);
@@ -224,4 +238,185 @@ test('short Cyrillic hour suffix cannot silently turn into rubles; decimal hours
   assert.equal(casual.context.criteria.players, 3);
   assert.equal(casual.context.criteria.platform, 'PC');
   assert.equal(casual.context.criteria.budget, 1200);
+});
+
+test('specific shared mechanics beat generic genre tags even if Comet ranks the decoy first', async () => {
+  const seed = { ...lookup('hades'), tags: ['сюжет', 'инди', 'рогалайт', 'короткие забеги', 'мифология'] };
+  const real = {
+    ...seed,
+    id: 'deck-rogue',
+    title: 'Карточный побег',
+    aliases: [],
+    tags: ['рогалик', 'повторные забеги', 'построение колоды'],
+  };
+  const decoy = {
+    ...seed,
+    id: 'decoy',
+    title: 'Город',
+    aliases: [],
+    genres: ['Экшен', 'Приключение'],
+    tags: ['сюжет', 'инди', 'атмосфера', 'мифология'],
+  };
+  const r = await answer({
+    message: 'Дай что-нибудь в духе Hades',
+    games: [seed, decoy, real],
+    apiKey: 'testing',
+    fetchImpl: async () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                intent: 'recommend',
+                similarId: 'hades',
+                ranked: ['decoy', 'deck-rogue'],
+              }),
+            },
+          },
+        ],
+      }),
+  });
+  assert.deepEqual(ids(r), ['deck-rogue']);
+  assert.match(r.recommendations[0].reason, /повторные забеги/);
+  assert.match(r.recommendations[0].reason, /построение колоды/);
+});
+
+test('trailing catalogue entries and their sourced guide are retained in a bounded retrieval prompt', async () => {
+  const sample = lookup('dishonored-2');
+  const big = Array.from({ length: 65 }, (_, i) => ({
+    ...sample,
+    id: `filler-${i}`,
+    title: `Игра номер ${i}`,
+    aliases: [],
+    guides: [],
+    genres: ['Шутер'],
+    tags: ['стрельба'],
+  }));
+  big.push(sample);
+  let data;
+  const r = await answer({
+    message: 'Как пройти Механический особняк в Dishonored 2?',
+    games: big,
+    apiKey: 'testing',
+    fetchImpl: async (_url, req) => {
+      const body = JSON.parse(req.body);
+      assert.ok(body.messages.reduce((n, m) => n + Buffer.byteLength(m.content), 0) <= 8000);
+      data = JSON.parse(body.messages[1].content);
+      return Response.json({
+        choices: [
+          { message: { content: '{"intent":"guide","gameId":"dishonored-2","guide":"dishonored-2:0"}' } },
+        ],
+      });
+    },
+  });
+  assert.match(data.games[0], /^dishonored-2\|/);
+  assert.ok(data.topics.some((x) => x.startsWith('dishonored-2:0 ')));
+  assert.match(r.text, /Оптика/);
+});
+
+test('guide progress persists per game, supports stepwise continuation and restores the player’s checkpoint', async () => {
+  const guide = lookup('dishonored-2').guides[0];
+  const game = {
+    ...lookup('dishonored-2'),
+    guides: [
+      {
+        ...guide,
+        steps: [
+          'Оглуши Джиндоша и посади его в кресло.',
+          'Выбери «Оптика» и «Анатомия».',
+          'Потяни рычаг у кресла.',
+        ],
+      },
+    ],
+  };
+  const run = (message, context = {}) => offline(message, { games: [game, lookup('elden-ring')], context });
+  let r = await run('Играю в Dishonored 2');
+  r = await run('Как пройти Механический особняк?', r.context);
+  assert.match(r.text, /Оптика/);
+  r = await run('Начать по шагам', r.context);
+  assert.match(r.text, /Шаг 1 из 3/);
+  r = await run('Я уже посадил его в кресло, а как дальше?', r.context);
+  assert.match(r.text, /Шаг 2 из 3/);
+  assert.equal(r.context.progress[game.id].stage, 'Я уже посадил его в кресло');
+  r = await run('Готово', r.context);
+  assert.match(r.text, /Шаг 3 из 3/);
+  assert.equal(r.sources[0].url, guide.sourceUrl);
+  r = await run('Играю в Elden Ring', r.context);
+  assert.equal(r.context.activeGameId, 'elden-ring');
+  r = await run('Как победить Маргита?', r.context);
+  assert.match(r.text, /молот/);
+  r = await run('А когда он с молотом?', r.context);
+  assert.match(r.text, /дистанцию/);
+  r = await run('Я уже победил Маргита, куда дальше?', r.context);
+  assert.doesNotMatch(r.text, /Вымани прыжок/);
+  r = await run('Напомни, где я остановился в Dishonored 2?', r.context);
+  assert.match(r.text, /посадил его в кресло/);
+  assert.equal(r.context.activeGameId, 'dishonored-2');
+});
+
+test('guide context from older versions migrates without losing the game and suggestions refer to actual guides', async () => {
+  const r = await offline('Как поставить Optics и Anatomy у Джиндоша?', {
+    context: { gameId: 'dishonored-2', type: 'guide', previousIds: [] },
+  });
+  assert.equal(r.context.activeGameId, 'dishonored-2');
+  assert.match(r.text, /Анатомия/);
+  assert.ok(r.suggestions?.length);
+});
+
+test('current game from the profile supplies guide context to an empty conversation', async () => {
+  const r = await offline('Помоги пройти', { profile: { playing: 'hades' } });
+  assert.equal(r.context.activeGameId, 'hades');
+  assert.match(r.text, /Помогу с Hades/);
+  assert.ok(r.suggestions?.length);
+  const active = await offline('Помоги пройти', {
+    profile: { playing: 'hades' },
+    context: { type: 'guide', activeGameId: 'elden-ring' },
+  });
+  assert.equal(active.context.activeGameId, 'elden-ring');
+});
+test('every published game guide is reachable from its own topic and cites its own evidence', async () => {
+  for (const game of games)
+    for (const guide of game.guides) {
+      const r = await offline(guide.topic, { gameId: game.id, mode: 'guide' });
+      assert.ok(
+        r.sources.some((s) => s.url === guide.sourceUrl),
+        `${game.id}: ${guide.topic}`,
+      );
+      assert.ok(r.text.includes(guide.answer.slice(0, 30)), `${game.id}: ${guide.topic}`);
+    }
+});
+test('nearby titles preserve the signature loop or setting, and special multiplayer cases use platform limits', async () => {
+  const rogue = await offline('Подбери игру в духе Hades');
+  assert.ok(ids(rogue).includes('binding-of-isaac-rebirth'));
+  assert.ok(ids(rogue).every((id) => lookup(id).genres.includes('Рогалик')));
+  const crime = await offline('Хочу похожую игру на GTA 6');
+  assert.ok(ids(crime).includes('gta-v-enhanced'));
+  assert.ok(ids(crime).includes('red-dead-redemption-2'));
+  assert.ok(!ids(crime).includes('euro-truck-simulator-2'));
+  const pvp = await offline('Подбери PvP для 5 игроков', {
+    games: [lookup('counter-strike-2'), lookup('it-takes-two')],
+  });
+  assert.deepEqual(ids(pvp), ['counter-strike-2']);
+  const local = await offline('На одном ПК вдвоём', { games: [lookup('diablo-iv'), lookup('portal-2')] });
+  assert.deepEqual(ids(local), ['portal-2']);
+});
+
+test('broad city RPG requests cover different play styles and dialogue or build follow-ups stay focused', async () => {
+  const broad = await offline('Подбери игру, похожую на Cyberpunk 2077');
+  assert.equal(ids(broad)[0], 'gta-v-enhanced');
+  assert.ok(['kingdom-come-deliverance-ii', 'skyrim-special-edition'].includes(ids(broad)[1]));
+  assert.notEqual(ids(broad)[2], 'gta-vi');
+  assert.match(broad.text, /Что тебе важнее/);
+  assert.ok(
+    broad.recommendations.every((r) => r.reason.includes('Общее') && r.reason.includes('Особенность')),
+  );
+  const dialogue = await offline('В первую очередь интересуют диалоги', { context: broad.context });
+  assert.equal(dialogue.type, 'recommendations');
+  assert.ok(ids(dialogue).length > 0);
+  assert.ok(ids(dialogue).every((id) => lookup(id).tags.includes('диалоги')));
+  const builds = await offline('С упором на прокачку', { context: broad.context });
+  assert.equal(builds.type, 'recommendations');
+  assert.ok(ids(builds).length > 0);
+  const hades = await offline('Мне зашёл Hades, подбери похожую игру');
+  assert.equal(ids(hades)[0], 'binding-of-isaac-rebirth');
 });

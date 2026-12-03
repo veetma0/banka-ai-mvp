@@ -56,6 +56,7 @@ export function installOfflineApi(assets) {
       return bootstrap();
     }
     if (method === 'PATCH' && path === '/api/profile') {
+      if (input.playing) known(input.playing);
       space.profile = editProfile(space.profile, input);
       count('profile_saved');
       return {profile:space.profile};

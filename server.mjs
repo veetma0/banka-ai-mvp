@@ -338,6 +338,7 @@ async function api(req, res, url) {
   }
   if (url === '/api/profile') {
     const changes = await body(req);
+    if (changes.playing) gameId(changes.playing);
     const profile = editProfile(ensureSpace(session).profile,changes);
     db.prepare('UPDATE spaces SET profile=? WHERE visitor=? AND demo=?').run(JSON.stringify(profile),session.id,session.demo);
     record(session.id,'profile_saved');

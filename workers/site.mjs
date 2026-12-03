@@ -391,6 +391,7 @@ async function api(request, env, pathname, headers, ctx) {
   if (pathname === '/api/chat') return chat(db, session, input, ip, cfg);
   if (pathname === '/api/profile') {
     const changes = editProfile({}, input);
+    if (changes.playing) validateGame(changes.playing);
     const fields = Object.keys(changes);
     const sql =
       'UPDATE spaces SET profile=' +
