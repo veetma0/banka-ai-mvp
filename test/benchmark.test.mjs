@@ -63,3 +63,78 @@ test('benchmark validates finite budgets and reserves the full cost before any n
   assert.equal(result.stopReason, 'budget');
   assert.equal(result.selected, null);
 });
+
+const releaseFixtures = {
+  'хочу че нибудь типо кс 2': { intent: 'recommend', similarId: 'counter-strike-2' },
+  'а подешевле?': { intent: 'recommend', follow: true },
+  'Только без головоломок, бюджет оставь прежний. Что ещё есть на двоих?': {
+    intent: 'recommend',
+    follow: true,
+    players: 2,
+  },
+};
+function plannerResponse(plan) {
+  return Response.json({
+    choices: [{ message: { content: JSON.stringify(plan) } }],
+    usage: { prompt_tokens: 1200, completion_tokens: 65 },
+  });
+}
+
+test('v4 sends the same three release cases to each Gemini and validates the rendered result', async () => {
+  const calls = new Map();
+  const report = await runBenchmark({
+    suite: 'gemini-v4',
+    apiKey: token,
+    fetchImpl: async (_url, request) => {
+      const body = JSON.parse(request.body);
+      const input = JSON.parse(body.messages[1].content);
+      const seen = calls.get(body.model) || [];
+      seen.push(input.current);
+      calls.set(body.model, seen);
+      return plannerResponse(releaseFixtures[input.current]);
+    },
+  });
+  assert.equal(report.suite, 'gemini-v4');
+  assert.deepEqual([...calls.keys()].sort(), ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+  for (const questions of calls.values()) assert.deepEqual(questions, Object.keys(releaseFixtures));
+  assert.ok(report.reservedOrReportedUsd <= 0.05);
+  for (const row of report.rows) {
+    assert.deepEqual(
+      row.cases.map((item) => item.id),
+      ['cs2-similar-shooter', 'cs2-relative-price', 'coop-no-puzzles'],
+    );
+    assert.equal(row.score, 3, JSON.stringify(row.cases));
+  }
+});
+
+test('v4 does not credit a model that misreads fresh requests as a Deep Rock guide', async () => {
+  const report = await runBenchmark({
+    suite: 'gemini-v4',
+    models: ['gemini-3.5-flash-lite'],
+    apiKey: token,
+    fetchImpl: async () => plannerResponse({ intent: 'guide', gameId: 'deep-rock-galactic' }),
+  });
+  const [shooter, price, coop] = report.rows[0].cases;
+  assert.equal(shooter.checks.modelReference, false);
+  assert.equal(price.checks.follows, false);
+  assert.equal(coop.checks.intent, false);
+  assert.equal(report.rows[0].score, 0);
+  assert.equal(report.selected, null);
+});
+
+test('v4 counts invented budgets and a directly recommended puzzle as model errors', async () => {
+  const report = await runBenchmark({
+    suite: 'gemini-v4',
+    models: ['gemini-3.5-flash-lite'],
+    apiKey: token,
+    fetchImpl: async (_url, request) => {
+      const input = JSON.parse(JSON.parse(request.body).messages[1].content);
+      return plannerResponse({ ...releaseFixtures[input.current], budget: 999, ranked: ['portal-2'] });
+    },
+  });
+  const [, price, coop] = report.rows[0].cases;
+  assert.equal(price.checks.modelPrice, false);
+  assert.equal(coop.checks.modelExclusion, false);
+  assert.equal(price.pass, false);
+  assert.equal(coop.pass, false);
+});

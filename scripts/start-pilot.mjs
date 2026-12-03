@@ -6,29 +6,37 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = resolve(root, process.env.DATA_DIR || '.data');
-const reportFile = resolve(dataDir, 'model-trial-report.json');
+const legacyTrial = 'model-trial';
+const geminiTrial = 'model-trial-gemini-v4';
 
-async function selectModel() {
-  if (!process.argv.includes('--select-model') || !process.env.COMETAPI_KEY) return;
-  await mkdir(dataDir, { recursive: true, mode: 0o700 });
-  let report;
+async function readReport(file) {
   try {
-    report = JSON.parse(await readFile(reportFile, 'utf8'));
+    return JSON.parse(await readFile(file, 'utf8'));
   } catch {
-    /* First pilot boot. */
+    return null;
   }
+}
+
+async function trial(name, suite, timeoutMs) {
+  const reportFile = resolve(dataDir, name + '-report.json');
+  let report = await readReport(reportFile);
   if (!report) {
     // Keep the marker after timeout or restart. A failed trial must never trigger paid loops.
     let marker;
     try {
-      marker = await open(resolve(dataDir, 'model-trial-started'), 'wx', 0o600);
+      marker = await open(resolve(dataDir, name + '-started'), 'wx', 0o600);
     } catch (error) {
       if (error.code === 'EEXIST') return;
       throw error;
     }
     await marker.close();
     const { runBenchmark } = await import('./benchmark-models.mjs');
-    const raw = await runBenchmark({ apiKey: process.env.COMETAPI_KEY, budgetUsd: 0.05, timeoutMs: 45000 });
+    const raw = await runBenchmark({
+      apiKey: process.env.COMETAPI_KEY,
+      budgetUsd: 0.05,
+      timeoutMs,
+      suite,
+    });
     const rows = raw.rows.map(
       ({
         id,
@@ -53,10 +61,18 @@ async function selectModel() {
         estimatedUsd,
         inputUsdPerM,
         outputUsdPerM,
-        cases: cases.map(({ id, status, pass, latencyMs, httpStatus }) => ({ id, status, pass, latencyMs, httpStatus })),
+        cases: cases.map(({ id, status, pass, latencyMs, httpStatus, checks }) => ({
+          id,
+          status,
+          pass,
+          latencyMs,
+          httpStatus,
+          ...(suite === 'gemini-v4' && checks ? { checks } : {}),
+        })),
       }),
     );
     report = {
+      suite: raw.suite,
       startedAt: raw.startedAt,
       elapsedMs: raw.elapsedMs,
       budgetUsd: 0.05,
@@ -71,9 +87,25 @@ async function selectModel() {
       rows.map((r) => [r.id, r.score, r.totalCases, r.medianMs]),
     );
   }
-  // Explicit serving settings take precedence after the trial has been recorded.
-  if (process.env.COMETAPI_MODEL) return;
-  const winner = report.selected;
+  return report;
+}
+
+async function selectModel() {
+  const compareGemini = process.argv.includes('--compare-gemini-v4');
+  const selectFromOriginal = process.argv.includes('--select-model');
+  if ((!compareGemini && !selectFromOriginal) || !process.env.COMETAPI_KEY) return;
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  let report;
+  if (compareGemini) {
+    // On release boots run only the new suite. Its winner is observational.
+    await trial(geminiTrial, 'gemini-v4', 26000);
+    if (!selectFromOriginal || process.env.COMETAPI_MODEL) return;
+    report = await readReport(resolve(dataDir, legacyTrial + '-report.json'));
+  } else {
+    report = await trial(legacyTrial, 'original', 45000);
+    if (process.env.COMETAPI_MODEL) return;
+  }
+  const winner = report?.selected;
   if (
     winner &&
     typeof winner.id === 'string' &&

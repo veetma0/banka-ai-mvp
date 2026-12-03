@@ -155,7 +155,7 @@
   display: block;
   width: 100%;
   min-height: 50px;
-  resize: vertical;
+  resize: none;
   max-height: 220px;
   background: transparent;
   color: white;

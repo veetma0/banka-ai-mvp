@@ -38,6 +38,7 @@ const sources = {
   terr2: ["Terraria Wiki · требования к жилью", "https://terraria.wiki.gg/wiki/Comfort_item"],
   terrBoss: ["Terraria Wiki · Глаз Ктулху", "https://terraria.wiki.gg/wiki/Eye_of_ctulu"],
   poe: ["PoEDB · гнёзда и связи", "https://poedb.tw/us/Item_socket"],
+  poeStart: ["Steam Community · первые минуты Path of Exile", "https://steamcommunity.com/sharedfiles/filedetails/?id=3122686349"],
   dia: ["Blizzard · Кодекс силы", "https://news.blizzard.com/en-us/article/24077223/galvanize-your-legend-in-season-4-loot-reborn"],
   arc3: ["ARC Raiders Wiki · ключ от люка", "https://arcraiders.wiki/wiki/Raider_Hatch_Key"],
   banner: ["PC Gamer · первый караван", "https://www.pcgamer.com/mount-and-blade-bannerlord-caravan-how-to-best-start/"],
@@ -244,6 +245,9 @@ export const guidesById = {
     guide('poe', 'Почему камень поддержки не усиливает умение', 'камни|сокеты|гнёзда|гнезда|связи|камень поддержки|билд',
       'В первой Path of Exile помести камень активного умения и подходящий камень поддержки в гнёзда одного предмета. Убедись, что каждый камень подходит гнезду по цвету.',
       'Посмотри на рисунок между гнёздами: оба должны находиться в одной связанной группе. Соседние гнёзда без линии связи не передают эффект поддержки.'),
+    { ...guide('poeStart', 'Как начать на берегу и попасть в первый город', 'с чего начать|как играть|первый раз|новичку|на берегу|первые минуты|хиллок|hillock',
+      'Если ты только появился на берегу, подбери оружие и первый камень умения. Вставь камень в гнездо подходящего цвета и попробуй появившийся навык на ближайшем противнике.',
+      'Иди вдоль берега до Хиллока у ворот. Восстанавливай здоровье флаконом. Победи его и войди в Заставу Львиного глаза. Там поговори с Таркли, чтобы получить награду за первое задание.'), beginner: true },
   ],
   'diablo-iv': [
     guide('dia', 'Как сохранить легендарный аспект для своей сборки', 'аспект|кодекс силы|легендарка|оккультист|билд|разобрать',

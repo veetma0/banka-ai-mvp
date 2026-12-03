@@ -97,6 +97,20 @@ test('уточнение сбрасывает предыдущую игру, а 
   assert.equal(rec.awaitingGame, false);
 });
 
+test('название над подборкой берётся из текущего запроса, даже если игрок проходил другую игру', () => {
+  const el = new EventTarget();
+  el.querySelector = () => el;
+  const root = { innerHTML: '', querySelector: () => el };
+  for (const similar of ['counter-strike-2', null]) {
+    const reply = publicReply({ type: 'recommendations', text:'Готово', context: {activeGameId:'deep-rock-galactic',criteria:{similar}} });
+    const state = {games,profile:defaultProfile(),history:[{role:'assistant',reply}]};
+    renderChat({root,state,ic,esc:String,form:()=>'',getGame:id=>games.find(g=>g.id === id),source:()=>''});
+    assert.doesNotMatch(root.innerHTML, /Deep Rock Galactic/);
+    if (similar) assert.match(root.innerHTML, /Похожие на <strong>Counter-Strike 2/);
+    else assert.doesNotMatch(root.innerHTML, /class="companion-focus"/);
+  }
+});
+
 test('в сообщении нет списка игр, внешней подписи и ссылок на справку', () => {
   const mockElement = new EventTarget();
   mockElement.querySelector = () => mockElement;

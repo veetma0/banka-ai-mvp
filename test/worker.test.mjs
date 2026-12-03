@@ -139,3 +139,25 @@ test('D1 never reserves model calls beyond the daily budget', async (t) => {
   assert.equal(sqlite.prepare('SELECT sum(micros) AS n FROM calls').get().n, 1131);
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM spaces WHERE lock_key IS NOT NULL').get().n, 0);
 });
+
+test('D1 clears a legacy conversation filter and replays a completed request once', async t => {
+  const {client, sqlite} = await fixture();
+  t.after(() => sqlite.close());
+  const call = client();
+  await call('/api/profile','PATCH',{platform:'PC',hardware:'legacy'});
+  sqlite.prepare("UPDATE spaces SET context=json_set(context,'$.criteria.platform','Android')").run();
+  const boot = await call('/api/bootstrap');
+  assert.equal(boot.body.profile.platform,'PC');
+  assert.equal(JSON.parse(sqlite.prepare('SELECT context FROM spaces').get().context).criteria.platform,null);
+  sqlite.prepare("UPDATE spaces SET profile=json_set(profile,'$.platform','iOS')").run();
+  assert.equal((await call('/api/bootstrap')).body.profile.platform,'');
+  assert.equal((await call('/api/profile','PATCH',{platform:'Android'})).body.profile.hardware,'legacy');
+  const input = {message:'Посоветуй игру для дво\u200bих',requestId:'retry-d1-123'};
+  const first = await call('/api/chat','POST',input);
+  assert.equal(first.status,200);
+  assert.equal(first.body.history[0].text,'Посоветуй игру для двоих');
+  assert.deepEqual(await call('/api/chat','POST',input),first);
+  assert.equal((await call('/api/chat','POST',{...input,message:'Другой запрос'})).status,409);
+  assert.equal(sqlite.prepare("SELECT sum(n) AS n FROM events WHERE type='request'").get().n,1);
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM spaces WHERE lock_key IS NOT NULL').get().n,0);
+});

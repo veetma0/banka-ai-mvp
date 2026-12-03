@@ -7,7 +7,11 @@ import {
   defaultProfile,
   ApiError,
   fail,
-  boundedText,
+  chatInput,
+  historyForModel,
+  repeatedExchange,
+  migrateStoredSpace,
+  persistSpaceMigration,
   editProfile,
   userInfo,
   publicReply,
@@ -119,7 +123,13 @@ async function readSpace(db, session) {
     session.id,
     session.demo,
   ).first();
-  if (row) return Object.fromEntries(Object.entries(row).map(([field, value]) => [field, JSON.parse(value)]));
+  if (row) {
+    const space = Object.fromEntries(Object.entries(row).map(([field, value]) => [field, JSON.parse(value)]));
+    if (migrateStoredSpace(space)) {
+      await statement(db,persistSpaceMigration,JSON.stringify(space.profile),JSON.stringify(space.context),session.id,session.demo,row.profile,row.context).run();
+    }
+    return space;
+  }
   const profile = defaultProfile();
   const favorites = session.demo ? demoGames.filter((id) => gameIds.has(id)) : [];
   await statement(
@@ -251,15 +261,9 @@ async function body(request) {
   return parsed;
 }
 
-async function chat(db, session, input, ip, cfg) {
-  const message = boundedText(input.message, 1200);
-  if (!message) fail(400, 'Введите вопрос или опишите игру, которую ищете.');
-  if (input.gameId) validateGame(input.gameId);
-  if (input.mode && !['guide', 'recommendations', 'recommend', 'chat', 'auto'].includes(input.mode))
-    fail(400, 'Неизвестный режим помощника.');
-  const filters = input.filters ? editProfile({}, input.filters) : {};
-  await throttle(db, 'chat/' + session.id, 8);
-  await throttle(db, 'chat-network/' + ip, 60);
+async function chat(db, session, raw, ip, cfg) {
+  const input = chatInput(raw,validateGame);
+  const {message, filters} = input;
   // The token guards writes even after a crashed invocation's lease expires.
   const lease = crypto.randomUUID();
   const acquired = await statement(
@@ -282,9 +286,16 @@ async function chat(db, session, input, ip, cfg) {
   let booking = {};
   let result;
   try {
+    const previous = JSON.parse(acquired.history);
+    const replay = repeatedExchange(previous,input);
+    if (replay) {
+      await unlock.run();
+      return replay;
+    }
+    await throttle(db, 'chat/' + session.id, 8);
+    await throttle(db, 'chat-network/' + ip, 60);
     await event(db, session.id, 'request', input.gameId || '').run();
     booking = await reserve(db, session, ip, cfg);
-    const previous = JSON.parse(acquired.history);
     result = await answer({
       message,
       gameId: input.gameId,
@@ -292,14 +303,14 @@ async function chat(db, session, input, ip, cfg) {
       filters,
       profile: JSON.parse(acquired.profile),
       games,
-      history: previous.slice(-12).map(({ role, text }) => ({ role, text, content: text })),
+      history: historyForModel(previous),
       context: JSON.parse(acquired.context),
       allowAI: Boolean(booking.id),
       apiKey: cfg.apiKey,
       model: cfg.model,
     });
     const reply = publicReply(result, booking.reason);
-    const history = appendExchange(previous, message, reply);
+    const history = appendExchange(previous, message, reply, input);
     const events = [];
     if (reply.recommendations.length) events.push(event(db, session.id, 'recommendations'));
     for (const rec of reply.recommendations)

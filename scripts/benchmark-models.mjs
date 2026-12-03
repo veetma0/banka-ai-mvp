@@ -14,7 +14,7 @@ const defaults = [
 ];
 const USD_LIMIT = 0.05,
   TIME_LIMIT = 45000;
-const cases = [
+const originalCases = [
   {
     id: 'party-and-budget',
     input: {
@@ -103,6 +103,124 @@ const cases = [
     },
   },
 ];
+
+// A release suite gets its own persistent marker. Both routes receive identical
+// dialogue snapshots; a good local fallback cannot earn a point for the model.
+const previousGuide = [
+  { role: 'user', text: 'Что делать в первой миссии Deep Rock Galactic?' },
+  { role: 'assistant', text: 'В Deep Rock Galactic выбери задание на терминале миссий.' },
+];
+const shooterRequest = 'хочу че нибудь типо кс 2';
+const cs2 = 'counter-strike-2';
+const previousFocus = 'deep-rock-galactic';
+const freeShooters = ['rainbow-six-siege', 'delta-force', 'team-fortress-2'];
+const isPuzzleGame = (game) => /головолом|пазл|puzzle/i.test([...game.genres, ...game.tags].join(' '));
+const geminiV4 = [
+  {
+    id: 'cs2-similar-shooter',
+    input: {
+      message: shooterRequest,
+      history: previousGuide,
+      context: { type: 'guide', gameId: previousFocus, activeGameId: previousFocus },
+    },
+    check(plan, reply) {
+      const pool = reply.recommendations.map((rec) => games.find((game) => game.id === rec.id));
+      return {
+        intent: plan.intent === 'recommend',
+        modelReference: plan.similarId === cs2 && (!plan.gameId || plan.gameId === cs2),
+        reference: reply.context?.criteria?.similar === cs2,
+        grounded:
+          reply.type === 'recommendations' &&
+          pool.length > 0 &&
+          pool.every((game) => game && ![previousFocus, cs2].includes(game.id)) &&
+          pool.some((game) => /pvp/i.test(game.tags.join(' ')) && /шутер/i.test(game.genres.join(' '))),
+      };
+    },
+  },
+  {
+    id: 'cs2-relative-price',
+    input: {
+      message: 'а подешевле?',
+      history: [
+        ...previousGuide,
+        { role: 'user', text: shooterRequest },
+        {
+          role: 'assistant',
+          text: 'Rainbow Six Siege X, Delta Force и Team Fortress 2. У всех трёх бесплатный вход.',
+        },
+      ],
+      context: {
+        type: 'recommendations',
+        activeGameId: previousFocus,
+        previousIds: freeShooters,
+        criteria: { similar: cs2 },
+      },
+    },
+    check(plan, reply) {
+      return {
+        intent: plan.intent === 'recommend',
+        follows: plan.follow === true && ![plan.gameId, plan.similarId].includes(previousFocus),
+        modelPrice: plan.budget == null || plan.budget === 0,
+        reference: reply.context?.criteria?.similar === cs2,
+        price:
+          /бесплатн|(?<!\d)0\s*(?:₽|руб)|нул(?:я|ев)/iu.test(reply.text) &&
+          reply.recommendations.length === 0 &&
+          freeShooters.every((id) => games.find((g) => g.id === id)?.priceRub === 0),
+      };
+    },
+  },
+  {
+    id: 'coop-no-puzzles',
+    input: {
+      message: 'Только без головоломок, бюджет оставь прежний. Что ещё есть на двоих?',
+      history: [
+        { role: 'user', text: 'Подбери нам с девушкой кооператив на два PC, до 1500 рублей на человека.' },
+        { role: 'assistant', text: 'Для вас двоих есть Portal 2 и It Takes Two.' },
+      ],
+      context: {
+        type: 'recommendations',
+        previousIds: ['portal-2', 'it-takes-two'],
+        criteria: { platform: 'PC', players: 2, budget: 1500 },
+      },
+    },
+    check(plan, reply) {
+      const pool = reply.recommendations.map((rec) => games.find((game) => game.id === rec.id));
+      return {
+        intent: plan.intent === 'recommend',
+        follows: plan.follow === true,
+        modelExclusion:
+          plan.ranked == null ||
+          (Array.isArray(plan.ranked) &&
+            plan.ranked.every((id) => {
+              const suggested = games.find((game) => game.id === id);
+              return suggested && !isPuzzleGame(suggested);
+            })),
+        constraints:
+          reply.context?.criteria?.budget === 1500 &&
+          reply.context?.criteria?.platform === 'PC' &&
+          reply.context?.criteria?.players === 2,
+        grounded:
+          pool.length > 0 &&
+          pool.every(
+            (game) =>
+              game &&
+              game.platforms.includes('PC') &&
+              game.players.coop &&
+              game.players.max >= 2 &&
+              game.players.min <= 2 &&
+              Number.isFinite(game.priceRub) &&
+              game.priceRub <= 1500 &&
+              !isPuzzleGame(game),
+          ),
+      };
+    },
+  },
+];
+const suites = {
+  original: { cases: originalCases, models: defaults },
+  'gemini-v4': { cases: geminiV4, models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] },
+};
+
 const rounded = (n) => Number(n.toFixed(7));
 const median = (values) => {
   if (!values.length) return null;
@@ -138,11 +256,15 @@ function validOptions({ apiKey, models, budgetUsd, timeoutMs }) {
 
 export async function runBenchmark({
   apiKey,
-  models = defaults,
+  suite = 'original',
+  models = undefined,
   budgetUsd = USD_LIMIT,
   timeoutMs = TIME_LIMIT,
   fetchImpl = globalThis.fetch,
 } = {}) {
+  if (!Object.hasOwn(suites, suite)) throw new Error('Неизвестный набор тестовых сценариев.');
+  const { cases, models: defaultModels } = suites[suite];
+  models ??= defaultModels;
   validOptions({ apiKey, models, budgetUsd, timeoutMs });
   const start = Date.now(),
     deadline = start + timeoutMs;
@@ -266,6 +388,7 @@ export async function runBenchmark({
         : null;
   return {
     version: 1,
+    suite,
     startedAt: new Date(start).toISOString(),
     elapsedMs: Date.now() - start,
     budgetUsd,

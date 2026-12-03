@@ -153,7 +153,7 @@ export const trendC = [
     genres: ['Стратегия', 'Tower Defense'],
     tags: ['защита башнями', 'волны врагов', 'развитие башен', 'герои', 'кооператив', 'тактика', 'короткие сессии'],
     summary: 'Расставляй обезьян вдоль трассы и выбирай, какую ветку улучшить до следующей волны шаров. На поздних раундах решают сочетания башен, героя и активных способностей.',
-    platforms: ['PC', 'macOS', 'Mobile', 'PS4', 'PS5', 'Xbox One', 'Xbox Series'],
+    platforms: ['PC', 'macOS', 'PS4', 'PS5', 'Xbox One', 'Xbox Series'],
     players: coop(4, 'До четырёх в сетевом матче. Совместимость консольных и других версий ограничена.'),
     modeSourceUrl: 'https://support.ninjakiwi.com/hc/en-us/articles/13527646104722-If-I-m-playing-Bloons-TD-6-on-console-can-I-play-co-op-with-someone-on-the-normal-version-of-the-game',
     hours: null, priceRub: 449,

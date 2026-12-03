@@ -2,6 +2,7 @@ import { chartById, chartCheckedAt } from './catalog-chart.mjs';
 import { trendA } from './catalog-trends-a.mjs';
 import { trendB } from './catalog-trends-b.mjs';
 import { trendC } from './catalog-trends-c.mjs';
+import { premieres } from './catalog-premieres.mjs';
 import { guidesById } from './guide-library.mjs';
 
 // Reviewed on the date below. Prices are fixtures denominated in RUB, never live quotes.
@@ -33,7 +34,7 @@ function record(game) {
     priceType: game.priceRub == null ? 'unknown' : game.priceRub === 0 ? 'free' : 'demo',
     hoursSourceUrl: game.hours ? 'https://www.dekudeals.com/items/' + game.id : null,
     ...game,
-    trend: chartById.get(game.id) ?? (game.id === 'gta-vi' ? gtaTrend : null),
+    trend: game.trend ?? chartById.get(game.id) ?? (game.id === 'gta-vi' ? gtaTrend : null),
     guides: [...(game.guides ?? []), ...(guidesById[game.id] ?? [])]
   };
 }
@@ -283,5 +284,5 @@ export const games = [
       guide('Как настроить сложность и прицеливание?', ['сложность', 'сложно', 'прицел', 'помощь', 'новичку', 'энергия', 'настройки', 'Assist Mode'], 'Открой параметры Assist Mode. Если часто кончается энергия для телекинеза, увеличь скорость её восстановления. Если сложно наводиться в движении, включи Aim Snap — при прицеливании камера захватит цель. Получаемый урон и перезарядку оружия можно настроить отдельно.', 'Remedy · настройки Assist Mode', 'https://legacy.controlgame.com/de/control-august-update-notes/')
     ]
   }),
-  ...[...trendA, ...trendB, ...trendC].map(record)
+  ...[...trendA, ...trendB, ...trendC, ...premieres].map(record)
 ];

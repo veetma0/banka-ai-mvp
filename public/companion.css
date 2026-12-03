@@ -1,5 +1,5 @@
 .chat-shell.companion {
-  max-width: 1000px;
+  max-width: 1016px;
 }
 .companion-header {
   display: flex;
@@ -57,7 +57,7 @@
   color: #bebcbf;
   font-size: .85rem;
 }
-.companion-thread { gap: clamp(14px, 2.4vw, 24px); }
+.companion-thread { gap: clamp(18px, 2.8vw, 29px); }
 .companion-welcome {
   display: flex;
   align-items: center;
@@ -82,6 +82,11 @@
 }
 .companion-starters,
 .companion-follow { display: flex; align-items: stretch; flex-wrap: wrap; gap: 7px; }
+.companion-starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
 .companion-starters button,
 .companion-suggestion {
   display: inline-flex;
@@ -89,16 +94,35 @@
   justify-content: center;
   gap: 8px;
   padding: 9px 13px;
-  min-height: 40px;
+  min-height: 44px;
   color: #e0dfd9;
   border: 1px solid #46464a;
-  border-radius: 7px;
+  border-radius: 10px;
   background: #202123;
-  font-size: .88rem;
+  font-size: .91rem;
+  font-weight: 590;
   line-height: 1.35;
   text-align: left;
 }
-.companion-starters .icon { color: #bea8d5; }
+.companion-starters button {
+  gap: 11px;
+  justify-content: flex-start;
+  padding: 11px 12px;
+}
+.starter-symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: #d7b9ef;
+  background: #37303d;
+}
+.companion-starters button:nth-child(2) .starter-symbol { background: #2c3440; color: #bad6f5; }
+.companion-starters button:nth-child(3) .starter-symbol { background: #343c2a; color: #cff297; }
+.companion-starters button > .icon { margin-left: auto; color: #b7b7b7; }
+.companion-suggestion { justify-content: space-between; gap: 11px; }
+.companion-suggestion .icon { color: var(--lime); }
 .companion-suggestion:hover,
 .companion-starters button:hover,
 .companion-guide:hover { border-color: #9a92a2; background: #303034; }
@@ -188,11 +212,12 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 35px;
-  font-size: .85rem;
+  min-height: 40px;
+  border-radius: 7px;
+  font-size: .87rem;
   font-weight: 650;
 }
-.companion-detail { color: #e8e9de; }
+.companion-detail { padding: 4px 10px; background: #343633; color: #f0f3e5; }
 .companion-detail:hover { text-decoration: underline; text-underline-offset: .2em; }
 .companion-guide {
   margin-left: auto;
@@ -202,11 +227,12 @@
   color: #e3d3ee;
   background: #29262e;
 }
-.companion-follow { margin: 18px 0 0; }
+.companion-follow { margin: 20px 0 3px; }
 .chat-composer.companion-composer {
-  z-index: 2;
-  margin-top: 6px;
-  padding: 12px 0 max(8px, env(safe-area-inset-bottom));
+  position: static;
+  margin-top: 5px;
+  padding: 13px 0 max(10px, env(safe-area-inset-bottom));
+  background: transparent;
 }
 .companion-info { width: min(440px, calc(100% - 24px)); }
 .companion-info-caption { margin: 8px 0 14px; color: #c9c7c9; font-size: .94rem; }
@@ -262,24 +288,31 @@
 @media (max-width: 600px) {
   .companion-header { align-items: flex-start; margin: 2px 0 15px; padding-bottom: 14px; gap: 9px; }
   .companion-header h1 { font-size: clamp(1.55rem, 6.35vw, 2.4rem); }
-  .companion-header-actions button { min-height: 38px; padding: 5px 9px; }
+  .companion-header-actions button { min-height: 43px; padding: 5px 9px; }
   .companion-welcome { min-height: 170px; padding: 17px; background-size: auto 107%; }
   .companion-welcome > div { max-width: 55%; }
   .companion-welcome p { margin-top: 8px; font-size: .92rem; line-height: 1.4; }
   .companion-welcome h2 { font-size: clamp(1.85rem, 6.7vw, 2.6rem); }
   .companion-welcome em { display: block; }
-  .companion-starters,
+  .companion-starters { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .companion-starters button { min-height: 46px; gap: 11px; padding: 5px 12px 5px 7px; }
+  .starter-symbol { flex-basis: 31px; height: 31px; }
   .companion-follow { gap: 6px; }
-  .companion-starters button,
-  .companion-suggestion { min-height: 38px; font-size: .85rem; padding: 7px 10px; }
+  .companion-suggestion { min-height: 43px; font-size: .86rem; padding: 7px 9px; }
   .companion-mine { max-width: 91%; padding: 10px 13px; }
   .companion-games { grid-template-columns: minmax(0, 1fr); }
-  .companion-cover a { aspect-ratio: 2.15; }
-  .companion-game-body { padding: 12px; }
-  .companion-guide, .companion-detail { min-height: 40px; }
+  .companion-game { display: grid; grid-template-columns: clamp(69px, 22vw, 105px) minmax(0, 1fr); }
+  .companion-cover a { height: 100%; aspect-ratio: auto; min-height: 125px; }
+  .companion-cover .poster-type { display: none; }
+  .companion-cover .save { top: 5px; right: 5px; }
+  .companion-game-body { padding: 10px; }
+  .companion-game-body h3 { font-size: 1.08rem; line-height: 1.22; }
+  .companion-genre { font-size: .73rem; }
+  .companion-game-body > p { margin: 5px 0 9px; font-size: .87rem; }
+  .companion-game-actions { gap: 6px; margin-top: 7px; padding-top: 6px; }
+  .companion-guide, .companion-detail { min-height: 42px; margin-left: 0; font-size: .82rem; }
   .companion-step > div { align-items: flex-start; }
-  .companion-composer .station-send { width: 41px; padding: 0; }
-  .companion-composer .station-send span { display: none; }
+  .companion-composer .station-send { min-height: 44px; padding-inline: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .companion-cover img { transition: none; }

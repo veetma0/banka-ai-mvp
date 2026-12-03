@@ -173,7 +173,7 @@ async function run() {
   pass('Платёжные события и очистка диалога');
 
   if (dataDir) {
-    const metrics = new DatabaseSync(join(dataDir,'banka.sqlite'), { readOnly:true });
+    const metrics = new DatabaseSync(join(dataDir,'banka.sqlite'));
     try {
       const count = type => metrics.prepare('SELECT COALESCE(SUM(n),0) AS n FROM events WHERE type=?').get(type).n;
       assert.equal(count('request'),4);
@@ -181,29 +181,66 @@ async function run() {
       assert.equal(count('pay_demo'),1);
       assert.equal(count('pay_click'),1);
       assert.equal(metrics.prepare('SELECT COUNT(*) AS n FROM calls').get().n,0);
+      const legacy = session(transport);
+      await legacy('/api/profile','PATCH',{platform:'PC',hardware:'legacy migration test'});
+      const select = metrics.prepare("SELECT profile,context FROM spaces WHERE json_extract(profile,'$.hardware')=?");
+      const marker = 'legacy migration test';
+      metrics.prepare("UPDATE spaces SET context=json_set(context,'$.criteria.platform','Android') WHERE json_extract(profile,'$.hardware')=?").run(marker);
+      assert.equal((await legacy('/api/bootstrap')).profile.platform,'PC');
+      assert.equal(JSON.parse(select.get(marker).context).criteria.platform,null);
+      metrics.prepare("UPDATE spaces SET profile=json_set(profile,'$.platform','iOS') WHERE json_extract(profile,'$.hardware')=?").run(marker);
+      assert.equal((await legacy('/api/bootstrap')).profile.platform,'');
+      assert.equal(JSON.parse(select.get(marker).profile).platform,'');
+      assert.equal((await legacy('/api/profile','PATCH',{platform:'Android'})).profile.platform,'');
+      pass('Старый мобильный профиль и отдельный фильтр чата исправляются в SQLite');
     } finally { metrics.close(); }
     pass('SQLite содержит воронку, внешних AI-запросов не было');
 
-    // Use an isolated server configuration; every provider call ends locally with a synthetic HTTP 503.
+    // Both provider failure paths are simulated locally. The timeout uses the real provider deadline.
     process.env.COMETAPI_KEY = 'test-fixture';
     process.env.AI_DAILY_USD = '1';
     process.env.AI_USER_DAILY_LIMIT = '12';
     process.env.AI_IP_DAILY_LIMIT = '40';
     const originalFetch = globalThis.fetch;
     let attempts = 0;
-    globalThis.fetch = async url => {
+    let stalled = false;
+    globalThis.fetch = async (url, options) => {
       assert.equal(new URL(url).hostname,'api.cometapi.com');
       attempts++;
+      if (stalled) {
+        return new Promise((resolve,reject) => {
+          // A real socket keeps Node alive until the provider deadline; duplexPair has no OS handle.
+          const guard = setTimeout(() => reject(new Error('Provider deadline did not fire')),12000);
+          options.signal.addEventListener('abort',() => {
+            clearTimeout(guard);
+            reject(options.signal.reason);
+          },{once:true});
+        });
+      }
       return new Response(null,{status:503});
     };
     try {
       const { createAppServer } = await import('../server.mjs?smoke=provider-outage');
       const outage = session({base:'http://localhost',agent:localAgent(createAppServer())});
-      const result = await outage('/api/chat','POST',{message:'Посоветуй игру для двоих'});
+      const question = {message:'Посоветуй игру для дво\u200bих',requestId:'smoke-replay-1'};
+      const result = await outage('/api/chat','POST',question);
       assert.equal(attempts,1);
+      assert.equal(result.history[0].text,'Посоветуй игру для двоих');
       assert.equal(result.reply.mode,'catalog');
       assert.equal(result.reply.fallbackReason,'provider_error');
       assert(result.reply.recommendations.length);
+      assert.deepEqual(await outage('/api/chat','POST',question),result);
+      await outage('/api/chat','POST',{...question,message:'Сколько стоит игра?'},409);
+      await outage('/api/chat','POST',{message:'\u200b\u2066'},400);
+      assert.equal(attempts,1);
+      pass('Повтор после потери ответа сохраняет одну запись и один вызов API');
+      stalled = true;
+      const delayed = await outage('/api/chat','POST',{message:'А только кооператив до 1500 рублей?',requestId:'smoke-timeout-1'});
+      assert.equal(delayed.reply.fallbackReason,'timeout');
+      assert.equal(delayed.reply.mode,'catalog');
+      assert(delayed.reply.recommendations.length);
+      assert.equal(attempts,2);
+      pass('Зависший вызов модели прерывается по дедлайну и возвращает подборку');
     } finally { globalThis.fetch = originalFetch; }
     pass('Ответ поставщика HTTP 503 переводит запрос на рабочий каталог');
   }

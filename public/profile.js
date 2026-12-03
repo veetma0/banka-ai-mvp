@@ -45,7 +45,7 @@ async function makeAvatar(file) {
 
 export function showProfile({state, api, openDialog, closeModal, refresh, refreshAvatar, toast, esc, ic}) {
   const {profile, user, games} = state;
-  const platforms = [...new Set([...games.flatMap(game => game.platforms), profile.platform].filter(Boolean))];
+  const platforms = [...new Set(games.flatMap(game => game.platforms))];
   const genres = [...new Set([...games.flatMap(game => game.genres), ...profile.genres])].sort((a,b) => a.localeCompare(b,'ru'));
   const titles = new Map(games.map(game => [game.id, game.title]));
   for (const id of profile.played) if (!titles.has(id)) titles.set(id, id);

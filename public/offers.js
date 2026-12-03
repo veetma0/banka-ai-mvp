@@ -7,6 +7,7 @@ export function gameOffer(game) {
   return { percent, previous: Math.round(game.priceRub / (1 - percent / 100)), current: game.priceRub };
 }
 export function offerMarkup(game, { compact = false } = {}) {
+  if (game.status === 'upcoming') return '<span class="price-note">Скоро выйдет</span>';
   const offer = gameOffer(game);
   if (!offer)
     return '<span class="price-note">' + (game.priceRub === 0 ? 'Бесплатно' : 'Цена не подтверждена') + '</span>';

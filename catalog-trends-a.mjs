@@ -69,7 +69,7 @@ export const trendA = [
     genres: ['RPG', 'Стратегия'],
     tags: ['пошаговая тактика', 'сборка отряда', 'сюжет', 'мрачная фантастика', 'комбинации способностей', 'аниме'],
     summary: 'Управляй двенадцатью Грешниками. Перед столкновением подбирай личности бойцов и соединяй навыки по цветам, чтобы команда получила нужные ресурсы.',
-    platforms: ['PC', 'iOS', 'Android'], players: party(1, false, 'Одиночная сюжетная RPG.'),
+    platforms: ['PC'], players: party(1, false, 'Одиночная сюжетная RPG.'),
     priceRub: 0, hours: null, requirements: minimum('Intel Core i5, поколение не уточнено', 'GeForce GT 1030', 8, 10, null, 2)
   },
   {

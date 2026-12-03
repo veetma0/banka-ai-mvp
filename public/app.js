@@ -10,8 +10,9 @@ import {
   trendOrder,
 } from './hub.js';
 import { offerMarkup } from './offers.js';
+import { gameWallets, preferredWallet, walletUrl } from './wallets.js';
 import { ic } from './icons.js';
-import { renderChat } from './chat.js';
+import { bindPromptForm, fitMessageField, renderChat } from './chat.js';
 import { avatarMarkup, showProfile } from './profile.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -49,17 +50,27 @@ const links = [
   ['favorites', 'bookmark', 'Избранное'],
 ];
 const api = async (path, method = 'GET', payload, keepalive = false) => {
-  const response = await fetch('/api/' + path, {
-    method,
-    headers: payload ? { 'Content-Type': 'application/json' } : {},
-    credentials: 'same-origin',
-    body: payload ? JSON.stringify(payload) : undefined,
-    keepalive,
-  });
+  const deadline = path === 'chat' && method === 'POST' ? globalThis.AbortSignal?.timeout?.(45000) : undefined;
+  let response;
+  try {
+    response = await fetch('/api/' + path, {
+      method,
+      headers: payload ? { 'Content-Type': 'application/json' } : {},
+      credentials: 'same-origin',
+      body: payload ? JSON.stringify(payload) : undefined,
+      keepalive,
+      signal: deadline,
+    });
+  } catch (error) {
+    if (deadline?.aborted) throw new Error('Сервер долго отвечает. Попробуй повторить запрос.');
+    if (error instanceof TypeError) throw new Error('Не удалось связаться с сервером. Проверь подключение.');
+    throw error;
+  }
   let data;
   try {
     data = await response.json();
   } catch {
+    if (deadline?.aborted) throw new Error('Сервер долго отвечает. Попробуй повторить запрос.');
     throw new Error('Сервер временно недоступен. Попробуй ещё раз.');
   }
   if (!response.ok)
@@ -98,9 +109,9 @@ function form(id, placeholder, value = '', gameId = '') {
   const control = gameId
     ? `<input type="text" name="message" aria-label="${label}" placeholder="${hint}" required maxlength="700" autocomplete="off" value="${esc(value)}" ${locked}>`
     : `<textarea name="message" aria-label="${label}" placeholder="${hint}" rows="1" required maxlength="700" autocomplete="off" ${locked}>${esc(value)}</textarea>`;
-  return `<form class="thread-form" data-prompt="${id}" ${gameId ? `data-game="${esc(gameId)}"` : ''}>${control}
-    <button type="submit" class="station-send" aria-label="Отправить запрос" ${locked}><span>${gameId ? 'Спросить' : 'Отправить'}</span>${ic('send',17)}</button>
-  </form>`;
+  const send = `<button type="submit" class="station-send" aria-label="Отправить запрос" ${locked}><span>${gameId ? 'Спросить' : 'Отправить'}</span>${ic('send',17)}</button>`;
+  const tools = gameId ? send : `<div class="thread-tools"><small class="thread-line-hint"><kbd>Shift</kbd> + <kbd>Enter</kbd> для новой строки</small>${send}</div>`;
+  return `<form class="thread-form" data-prompt="${id}" ${gameId ? `data-game="${esc(gameId)}"` : ''}>${control}${tools}</form>`;
 }
 function card(g, ranked = false) {
   const id = esc(g.id);
@@ -125,6 +136,7 @@ const empty = (icon, title, sub, action = '') =>
   `<div class="empty">${ic(icon, 30)}<h2>${esc(title)}</h2><p>${esc(sub)}</p>${action}</div>`;
 function home() {
   root.innerHTML = homeMarkup(state, esc, card);
+  bindPromptForm(root.querySelector('form[data-prompt="hub"]'));
 }
 const opts = (values, selected, all) =>
   `<option value="">${esc(all)}</option>` +
@@ -241,9 +253,10 @@ function gamePage(id) {
   const saved = state.favorites.includes(id);
   const gameId = esc(id);
   const count = g.players.min === g.players.max ? g.players.max : g.players.min + '–' + g.players.max;
-  const guideTopics = g.guides.slice(0, 3).map((guide, index) =>
-    `<button type="button" class="guide-topic" data-guide="${index}" data-game="${gameId}">${ic('book', 15)}${esc(guide.topic)}</button>`
-  ).join('');
+  const wallets = gameWallets(g);
+  const wallet = preferredWallet(wallets, state.profile.platform);
+  const upcoming = g.status === 'upcoming';
+  const release = g.releaseDate ? new Intl.DateTimeFormat('ru', {day:'numeric', month:'long', year:'numeric', timeZone:'UTC'}).format(new Date(g.releaseDate + 'T12:00:00Z')) : g.releaseYear;
   openDialog(`
     <article class="game-sheet">
       <header class="sheet-hero">
@@ -252,46 +265,42 @@ function gamePage(id) {
           <span class="game-genre">${esc(g.genres.join(' · '))}</span>
           <h2 class="sheet-title">${esc(g.title)}</h2>
           <p>${esc(g.summary)}</p>
-          <div class="sheet-links">
-            <button type="button" class="sheet-link" data-save="${gameId}" aria-pressed="${saved}">${ic('bookmark', 16)}${saved ? 'В избранном' : 'В избранное'}</button>
-            <a class="sheet-link" href="${safeUrl(g.storeUrl || g.sourceUrl)}" target="_blank" rel="noreferrer">Страница игры ${ic('external', 13)}</a>
+          <div class="sheet-price">${offerMarkup(g)}</div>
+          <div class="sheet-purchase">
+            ${wallet ? `<a class="primary wallet-primary" data-handoff="${gameId}" href="${esc(walletUrl(wallet,id))}" target="_blank" rel="noreferrer">${ic('wallet',18)}<span>${wallet.action}</span></a>
+              ${wallets.length > 1 ? `<select class="wallet-choice" data-wallet-for="${gameId}" aria-label="Магазин для пополнения">${wallets.map(w=>`<option value="${w.id}" ${w.id === wallet.id ? 'selected' : ''}>${w.name}</option>`).join('')}</select>` : ''}`
+              : upcoming ? `<button class="primary" data-save="${gameId}" aria-pressed="${saved}">${ic(saved?'check':'bookmark',17)} ${saved ? 'В избранном' : 'Добавить в избранное'}</button>`
+                : `<a class="primary" href="${safeUrl(g.storeUrl || g.sourceUrl)}" target="_blank" rel="noreferrer">${ic('game',17)} Открыть в магазине</a>`}
           </div>
+          ${wallet ? `<small class="wallet-note">${g.priceRub > 0 ? 'Демо-цена. ' : ''}Регион и условия — на BANKA PAY.</small>` : ''}
         </div>
       </header>
       <div class="sheet-body">
-        <dl class="sheet-facts">
-          <div><dt>${ic('game', 15)} Платформы</dt><dd>${esc(g.platforms.map(platform => platform === 'PC' ? 'ПК' : platform).join(' · '))}</dd></div>
-          <div><dt>${ic('users', 15)} Игроки в группе</dt><dd>${count}${g.players.coop ? ' · кооператив' : ''}</dd></div>
-          <div><dt>${ic('clock', 15)} Основной сюжет</dt><dd>${g.hours ? hours(g.hours) : 'Нет оценки'}</dd></div>
-        </dl>
-        ${g.players.note ? `<p class="sheet-note">${esc(g.players.note)}</p>` : ''}
-        <div class="sheet-actions"><button class="primary" data-play-game="${gameId}">${ic('game', 17)} ${state.profile.playing === id ? 'Продолжить прохождение' : 'Сейчас играю'}</button><button class="secondary" data-similar="${gameId}">${ic('layers', 16)} Найти похожие</button></div>
-        ${systemSpecs(g.requirements)}
-        <section class="sheet-guide" aria-labelledby="guide-title">
-          <h3 id="guide-title">Спросить напарника</h3>
-          ${form('guide', 'Твой вопрос по игре…', '', id)}
-          ${guideTopics ? `<div class="guide-topics">${guideTopics}</div>` : ''}
-        </section>
-        <section class="sheet-shop" aria-label="Стоимость игры">
-          <div><h3>Стоимость игры</h3>${offerMarkup(g)}</div>
-          ${g.steamAppId && g.priceRub > 0 ? `<button type="button" class="secondary" data-pay="${gameId}">${ic('wallet', 16)} Пополнить Steam</button>` : ''}
-          ${g.priceRub > 0 ? '<p class="sheet-note">Демо-предложение. Цену для своего региона уточни в магазине.</p>' : ''}
-        </section>
-        <details class="sheet-sources"><summary>Источники <small>Проверено ${esc(g.checkedAt.split('-').reverse().join('.'))}</small></summary><div>${source({ url: g.sourceUrl, title: g.sourceTitle })} ${g.hoursSourceUrl ? source({ url: g.hoursSourceUrl, title: 'Оценка длительности' }) : ''}</div></details>
+        <div class="sheet-glance">
+          <span>${ic('game',15)}${esc(g.platforms.map(p => p === 'PC' ? 'ПК' : p).join(' · '))}</span>
+          ${upcoming ? (release ? `<span>${ic('clock',15)}Ожидается ${esc(release)}</span>` : '') : `<span>${ic('users',15)}${g.players.max === 1 ? 'Для одного' : count + (g.players.coop ? ' · кооператив' : ' · по сети')}</span>`}
+          ${g.hours ? `<span>${ic('clock',15)}${hours(g.hours)} на сюжет</span>` : ''}
+        </div>
+        <div class="sheet-shortcuts">
+          ${upcoming ? '' : `<button type="button" class="secondary" data-chat-guide="${gameId}">${ic('chat',16)} Спросить напарника</button>`}
+          <button type="button" class="sheet-link" data-similar="${gameId}">${ic('layers',16)} Похожие игры</button>
+          ${upcoming ? '' : `<button type="button" class="sheet-link" data-save="${gameId}" aria-pressed="${saved}">${ic('bookmark',16)} ${saved ? 'В избранном' : 'В избранное'}</button>`}
+          ${upcoming ? '' : `<button type="button" class="sheet-link" data-play-game="${gameId}" aria-pressed="${state.profile.playing === id}">${ic('game',16)} Сейчас играю</button>`}
+        </div>
+        ${g.requirements ? `<details class="rig-fold"><summary>${ic('pc',16)} Требования к ПК ${ic('chevron',14)}</summary>${systemSpecs(g.requirements)}</details>` : ''}
       </div>
     </article>`, g.title);
 }
-function payPage(id) {
-  const g = getGame(id);
-  if (!g?.steamAppId || !(g.priceRub > 0)) return;
-  openDialog(`<section class="pay-sheet">
-    <span class="pay-brand">${ic('wallet', 18)} BANKA PAY</span>
-    <h2 class="modal-title">Пополнить кошелёк Steam</h2>
-    <div class="pay-game"><img src="${esc(g.image)}" alt=""><div><h3>${esc(g.title)}</h3>${offerMarkup(g)}</div></div>
-    <p>Это демо-предложение. На BANKA PAY выбери регион и укажи логин Steam. Перед оплатой увидишь итоговую сумму с комиссией.</p>
-    <div class="sheet-actions"><a class="primary" href="https://bankapay.ru/catalog/steam?utm_source=banka_ai&amp;utm_medium=referral&amp;utm_campaign=game_recommendation&amp;utm_content=${esc(id)}" data-handoff="${esc(id)}" target="_blank" rel="noreferrer">Открыть BANKA PAY ${ic('external', 15)}</a><button type="button" class="secondary" data-return-game="${esc(id)}">Назад к игре</button></div>
-  </section>`, 'Пополнение Steam');
-}
+document.addEventListener('change', event => {
+  const picker = event.target.closest('[data-wallet-for]');
+  if (!picker) return;
+  const game = getGame(picker.dataset.walletFor);
+  const wallet = game && gameWallets(game).find(item => item.id === picker.value);
+  if (!wallet) return;
+  const link = picker.parentElement.querySelector('[data-handoff]');
+  link.href = walletUrl(wallet, game.id);
+  link.querySelector('span').textContent = wallet.action;
+});
 function chatPage() {
   renderChat({ root, state, pending, chatError, failedRequest, ic, esc, form, getGame, source });
 }
@@ -355,6 +364,7 @@ modal.addEventListener('click', (e) => {
   }
 });
 window.addEventListener('hashchange', route);
+window.addEventListener('resize', () => fitMessageField(root.querySelector('form[data-prompt] textarea')));
 function chatScroll() {
   if (view !== 'chat') return;
   requestAnimationFrame(() => {
@@ -369,7 +379,7 @@ async function submitChat(query, extra = {}) {
     toast('Помощник уже отвечает');
     return;
   }
-  pending = { message, ...extra };
+  pending = { message, requestId: globalThis.crypto?.randomUUID?.(), ...extra };
   const request = pending;
   chatError = '';
   failedRequest = null;
@@ -505,7 +515,7 @@ async function pinGame(id) {
 document.addEventListener('click', (event) => {
   const t = event.target.closest('button,a');
   if (!t) return;
-  const { save, guide, game, pay, returnGame, handoff, suggest, action } = t.dataset;
+  const { save, guide, game, handoff, suggest, action } = t.dataset;
   if (save !== undefined) {
     void toggleSave(save);
     return;
@@ -522,6 +532,7 @@ document.addEventListener('click', (event) => {
     hubState[hubState.mode] = t.dataset.example;
     const field = $('#hub-question');
     field.value = t.dataset.example;
+    fitMessageField(field);
     field.focus();
     return;
   }
@@ -569,21 +580,12 @@ document.addEventListener('click', (event) => {
     if (q) void submitChat(q, { gameId: game, mode: 'guide' });
     return;
   }
-  if (pay) {
-    track('pay_demo', pay);
-    payPage(pay);
-    return;
-  }
-  if (returnGame) {
-    gamePage(returnGame);
-    return;
-  }
   if (handoff) {
     track('pay_click', handoff);
     return;
   }
   if (suggest) {
-    void submitChat(suggest, t.dataset.gameId ? { gameId: t.dataset.gameId, mode: 'guide' } : {});
+    void submitChat(suggest, t.dataset.gameId ? { gameId: t.dataset.gameId } : {});
     return;
   }
   switch (action) {
@@ -635,19 +637,11 @@ document.addEventListener('submit', (e) => {
     input.setCustomValidity('');
     return;
   }
-  if (f.dataset.prompt === 'hub') {
-    const guide = hubState.mode === 'guide';
-    void submitChat(
-      input.value,
-      guide
-        ? hubState.game
-          ? { mode: 'guide', gameId: hubState.game }
-          : { mode: 'guide' }
-        : { mode: 'recommend' },
-    );
-    return;
-  }
-  void submitChat(input.value, f.dataset.prompt === 'guide' ? { gameId: f.dataset.game, mode: 'guide' } : {});
+  // The selected tab is a UI affordance. A new free-text question can switch
+  // from a game guide to shopping (or vice versa) in the very same conversation.
+  const sourceGame = f.dataset.prompt === 'hub' && hubState.mode === 'guide' ? hubState.game : f.dataset.game;
+  void submitChat(input.value,sourceGame ? {gameId:sourceGame} : {});
+
 });
 async function boot() {
   try {

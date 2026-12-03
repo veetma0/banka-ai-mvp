@@ -6,7 +6,7 @@ const hints = [
   ['moon', 'На два вечера', 'Хочу сюжетную игру, которую можно пройти за два вечера'],
   ['coins', 'До 1 500 ₽', 'Подбери интересную игру до 1 500 рублей'],
 ];
-const shelves = { all: 'Сейчас в топе', coop: 'С друзьями', story: 'С сюжетом', free: 'Бесплатные' };
+const shelves = { all: 'Сейчас в топе', new: 'Новинки', coop: 'С друзьями', story: 'С сюжетом', free: 'Бесплатные' };
 export const hubState = { mode: 'pick', game: '', pick: '', guide: '', shelf: 'all' };
 export function resetHub() {
   Object.assign(hubState, { mode: 'pick', game: '', pick: '', guide: '', shelf: 'all' });
@@ -18,7 +18,7 @@ export function trendOrder(a, b) {
 export function poster(g, esc, { rank = false } = {}) {
   const position = rank && g.trend?.rank;
   return `<img src="${esc(g.image)}" alt="" loading="lazy" decoding="async">
-    ${position ? `<span class="poster-rank" aria-label="Место в чарте Steam: ${position}"><b>№ ${position}</b> Steam</span>` : ''}`;
+    ${position && g.trend.kind?.startsWith('steam-') ? `<span class="poster-rank"><b>№ ${position}</b> ${g.trend.kind === 'steam-top-sellers' ? 'по продажам' : 'по онлайну'}</span>` : ''}`;
 }
 function intro(guide) {
   return `<header class="station-intro">
@@ -74,19 +74,30 @@ function assistant(state, esc) {
   </section>`;
 }
 const ranked = (state) => state.games.filter((g) => g.trend).sort(trendOrder);
+function spotlightGames(rankedGames) {
+  const available = rankedGames.filter(game => game.status === 'available');
+  const paid = available.filter(game => game.priceRub > 0);
+  const first = paid.find(game => game.releaseShelf) || paid[0];
+  const featured = new Set([first, available.find(game => game.priceRub === 0)].filter(Boolean));
+  for (const game of paid) {
+    if (featured.size >= 4) break;
+    if (![...featured].some(other => other.genres[0] === game.genres[0])) featured.add(game);
+  }
+  return [...new Set([...featured, ...paid, ...available])].slice(0,4);
+}
 export function shelfContents(state, card) {
   const key = hubState.shelf;
-  const items = ranked(state).filter(
+  const all = ranked(state);
+  const items = key === 'all' ? spotlightGames(all) : key === 'new' ? state.games.filter(g => g.releaseShelf) : all.filter(
     (g) =>
-      key === 'all' ||
-      (key === 'coop' && g.players.coop) ||
+      g.status === 'available' && ((key === 'coop' && g.players.coop) ||
       (key === 'free' && g.priceRub === 0) ||
-      (key === 'story' && g.tags.includes('сюжет')),
+      (key === 'story' && g.tags.includes('сюжет'))),
   );
   return `<div class="shelf-tabs">${Object.entries(shelves)
     .map(([v, label]) => `<button data-shelf="${v}" aria-pressed="${v === key}">${label}</button>`)
     .join('')}</div><div class="card-grid hub-grid">${items
-    .slice(0, 4)
+    .slice(0, key === 'new' ? items.length : 4)
     .map((game) => card(game, true))
     .join('')}</div>`;
 }
@@ -135,7 +146,7 @@ export function homeMarkup(state, esc, card) {
   return (
     assistant(state, esc) +
     actionTiles(playing, esc) +
-    `<section class="editorial"><div class="section-head"><div class="head-copy"><h2 class="section-title">В тренде у игроков</h2></div><a class="text-link" href="#catalog">Каталог ${ic('arrow', 16)}</a></div><div id="trend-shelf">${shelfContents(state, card)}</div><div class="chart-foot">${chartLink} · Срез 03.12.2026</div></section>` +
+    `<section class="editorial"><div class="section-head"><div class="head-copy"><h2 class="section-title">В тренде у игроков</h2></div><a class="text-link" href="#catalog">Каталог ${ic('arrow', 16)}</a></div><div id="trend-shelf">${shelfContents(state, card)}</div><div class="chart-foot">Выбор редакции · ${chartLink}</div></section>` +
     offerShelf(state, esc)
   );
 }
@@ -172,6 +183,7 @@ function dailyQueue(state) {
   const candidates = ranked(state).filter(
     (g) =>
       !skip.has(g.id) &&
+      g.status === 'available' &&
       (!p.platform || g.platforms.includes(p.platform)) &&
       (p.budget == null || (g.priceRub != null && g.priceRub <= p.budget)) &&
       (!p.hours || (g.hours && g.hours <= p.hours)) &&

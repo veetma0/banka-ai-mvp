@@ -10,6 +10,62 @@ export function boundedText(value, max) {
   if (typeof value !== 'string' || value.length > max) fail(400,'Проверьте длину текстового поля.');
   return value.trim();
 }
+const legacyMobile = value => typeof value === 'string' && /^(?:android|ios|mobile)(?:\s*[/,]\s*(?:android|ios|mobile))*$/i.test(value.trim());
+
+// Guests and demo users can return with older mobile-only defaults. Repair the copied
+// conversation filter as well, but keep the rest of the profile, history and progress.
+export function migrateStoredSpace(space) {
+  const resetProfile = legacyMobile(space.profile?.platform);
+  const resetFilter = legacyMobile(space.context?.criteria?.platform);
+  if (resetProfile) space.profile.platform = '';
+  if (resetFilter) space.context.criteria.platform = null;
+  return resetProfile || resetFilter;
+}
+export const persistSpaceMigration = 'UPDATE spaces SET profile=?,context=? WHERE visitor=? AND demo=? AND profile=? AND context=?';
+
+function cleanQuestion(text) {
+  return text.normalize('NFC').replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').trim();
+}
+
+export function chatInput(input, validateGame) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400,'Ожидается объект JSON.');
+  const message = cleanQuestion(boundedText(input.message, 1200));
+  if (!message) fail(400, 'Введите вопрос или опишите игру, которую ищете.');
+  if (input.gameId) validateGame(input.gameId);
+  const modes = ['guide', 'recommend', 'recommendations', 'chat', 'auto'];
+  if (input.mode && !modes.includes(input.mode)) fail(400, 'Неизвестный режим помощника.');
+  if (input.requestId != null && (typeof input.requestId !== 'string' || !/^[\w-]{8,64}$/.test(input.requestId))) fail(400,'Некорректный идентификатор запроса.');
+  if (input.filters != null && (!input.filters || typeof input.filters !== 'object' || Array.isArray(input.filters))) fail(400,'Некорректные фильтры подбора.');
+  const mode = {guide:'guide', recommend:'recommend', recommendations:'recommend'}[input.mode];
+  const validated = editProfile({},input.filters || {});
+  const filters = {};
+  for (const key of ['platform','genres','played','budget','players','hours','hardware']) {
+    if (Object.hasOwn(validated,key)) filters[key] = validated[key];
+  }
+  return {message, gameId: input.gameId || undefined, mode, filters, requestId: input.requestId || undefined};
+}
+
+export function historyForModel(history) {
+  return history.slice(-12).flatMap(turn => {
+    const text = turn?.text ?? turn?.content;
+    if (!['user','assistant'].includes(turn?.role) || typeof text !== 'string') return [];
+    return [{role:turn.role,text:cleanQuestion(text.slice(0,1200))}];
+  });
+}
+
+// The retained exchange is the idempotency record, local to this user's space.
+export function repeatedExchange(history, input) {
+  if (!input.requestId) return null;
+  const index = history.findIndex(turn => turn.role === 'user' && turn.requestId === input.requestId);
+  if (index < 0) return null;
+  const original = history[index];
+  if (original.text !== input.message || original.gameId !== input.gameId || original.mode !== input.mode || JSON.stringify(original.filters || {}) !== JSON.stringify(input.filters))
+    fail(409,'Этот запрос уже был отправлен с другими параметрами.');
+  const reply = history[index + 1]?.reply;
+  return reply ? {reply,history} : null;
+}
+
 export function editProfile(profile, changes) {
   const next = {...profile};
   for (const [field,value] of Object.entries(changes)) {
@@ -27,9 +83,13 @@ export function editProfile(profile, changes) {
       case 'playing':
         next.playing = boundedText(value,100);
         break;
-      case 'platform':
+      case 'platform': {
+        const platform = boundedText(value,32);
+        next.platform = legacyMobile(platform) ? '' : platform;
+        break;
+      }
       case 'hardware':
-        next[field] = boundedText(value,field === 'platform' ? 32 : 240);
+        next.hardware = boundedText(value,240);
         break;
       case 'genres':
       case 'played':
@@ -64,6 +124,8 @@ export function publicReply(result, fallbackReason) {
   const active = Object.hasOwn(result,'activeGameId') ? result.activeGameId : context.activeGameId;
   reply.awaitingGame = Boolean(context.awaitingGame);
   reply.activeGameId = reply.awaitingGame ? null : active || null;
+  if (result.type === 'recommendations' && context.criteria?.similar)
+    reply.referenceGameId = context.criteria.similar;
   if (reply.activeGameId && result.type !== 'recommendations') {
     const entry = result.context?.progress?.[active];
     if (entry) reply.progress = Object.fromEntries(['topic','step','stage','closed','unverified'].filter(key=>entry[key]!==undefined).map(key=>[key,entry[key]]));
@@ -73,7 +135,8 @@ export function publicReply(result, fallbackReason) {
   return reply;
 }
 
-export function appendExchange(history, message, reply) {
+export function appendExchange(history, message, reply, input = {}) {
   const sentAt = new Date().toISOString();
-  return [...history, {role:'user',text:message,sentAt}, {role:'assistant',text:reply.text,reply,sentAt}].slice(-30);
+  const request = input.requestId ? {requestId:input.requestId,gameId:input.gameId,mode:input.mode,filters:input.filters} : {};
+  return [...history, {role:'user',text:message,sentAt,...request}, {role:'assistant',text:reply.text,reply,sentAt}].slice(-30);
 }

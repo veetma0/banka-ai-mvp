@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { games } from './catalog.mjs';
 import { answer } from './engine.mjs';
 import { MODEL_PRICES, modelSettings } from './model-config.mjs';
-import { defaultProfile, demoGames, ApiError, fail, boundedText, editProfile, userInfo, publicReply, appendExchange } from './shared.mjs';
+import { defaultProfile, demoGames, ApiError, fail, chatInput, historyForModel, repeatedExchange, migrateStoredSpace, persistSpaceMigration, editProfile, userInfo, publicReply, appendExchange } from './shared.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 if (existsSync(path.join(root, '.env'))) process.loadEnvFile(path.join(root, '.env'));
@@ -128,7 +128,11 @@ function ensureSpace(session) {
   db.prepare('INSERT OR IGNORE INTO spaces(visitor,demo,profile,favorites) VALUES (?,?,?,?)')
     .run(session.id, session.demo, JSON.stringify(defaultProfile()), JSON.stringify(initialFavorites));
   const row = db.prepare('SELECT profile,favorites,history,context FROM spaces WHERE visitor=? AND demo=?').get(session.id, session.demo);
-  return Object.fromEntries(Object.entries(row).map(([field, value]) => [field, JSON.parse(value)]));
+  const space = Object.fromEntries(Object.entries(row).map(([field, value]) => [field, JSON.parse(value)]));
+  if (migrateStoredSpace(space)) {
+    db.prepare(persistSpaceMigration).run(JSON.stringify(space.profile),JSON.stringify(space.context),session.id,session.demo,row.profile,row.context);
+  }
+  return space;
 }
 function changeSpace(req, res, session, demo) {
   db.prepare('UPDATE visitors SET token=?, demo=?, seen=? WHERE id=?').run(newCookie(req,res), demo, clock(), session.id);
@@ -223,25 +227,23 @@ function gameId(id) {
 }
 
 async function chat(req, res, session, ip) {
-  const input = await body(req);
-  const message = boundedText(input.message, 1200);
-  if (!message) fail(400,'Введите вопрос или опишите игру, которую ищете.');
-  if (input.gameId) gameId(input.gameId);
-  if (input.mode && !['guide','recommendations','recommend','chat','auto'].includes(input.mode)) fail(400,'Неизвестный режим помощника.');
-  const filters = input.filters ? editProfile({},input.filters) : {};
+  const input = chatInput(await body(req),gameId);
+  const {message, filters} = input;
+  const space = ensureSpace(session);
+  const replay = repeatedExchange(space.history,input);
+  if (replay) return json(res,replay);
   const key = session.id + '/' + session.demo;
   if (pendingChats.has(key)) fail(409,'Помощник ещё отвечает на предыдущий вопрос.');
   throttle('chat/' + session.id, 8);
   throttle('chat-network/' + ip, 60);
-  const space = ensureSpace(session);
   const booking = pendingChats.size >= 8 ? {reason:'busy'} : reserve(session.id, ip);
   pendingChats.add(key);
-  record(session.id,'request',input.gameId || '');
   let result;
   try {
+    record(session.id,'request',input.gameId || '');
     result = await answer({
       message, gameId: input.gameId, mode: input.mode, filters, profile:space.profile, games,
-      history:space.history.slice(-12).map(({role,text}) => ({role,text,content:text})),
+      history:historyForModel(space.history),
       context:space.context, allowAI:Boolean(booking.id), apiKey:cfg.apiKey, model:cfg.model
     });
   } finally {
@@ -250,7 +252,7 @@ async function chat(req, res, session, ip) {
   }
   const reply = publicReply(result, booking.reason);
   const { recommendations } = reply;
-  const history = appendExchange(space.history, message, reply);
+  const history = appendExchange(space.history, message, reply, input);
   transaction(() => {
     db.prepare('UPDATE spaces SET history=?,context=? WHERE visitor=? AND demo=?')
       .run(JSON.stringify(history), JSON.stringify(result.context || {}),session.id,session.demo);
@@ -267,14 +269,16 @@ const trialStatuses = new Set([
   'timeout', 'provider_limit', 'provider_error', 'catalog_unavailable', 'skipped_timeout',
   'skipped_budget', 'skipped_unavailable'
 ]);
-const trialCases = new Set(['party-and-budget','contextual-refinement','specific-game-guide','unverified-patch']);
+const trialCases = new Set(['party-and-budget','contextual-refinement','specific-game-guide','unverified-patch',
+  'cs2-similar-shooter','cs2-relative-price','coop-no-puzzles']);
+const checkNames = ['intent','modelReference','reference','grounded','follows','price','constraints','modelPrice','modelExclusion'];
 function metricsOnly(source, fields) {
   return Object.fromEntries(fields.map(key => [key, Number.isFinite(source[key]) && source[key] >= 0 ? source[key] : null]));
 }
-async function modelTrialSummary() {
+async function modelTrialSummary(filename) {
   let file;
   try {
-    file = await open(path.join(dataDir,'model-trial-report.json'),'r');
+    file = await open(path.join(dataDir,filename),'r');
     const info = await file.stat();
     if (!info.isFile() || info.size > 65536) return {available:false};
     const report = JSON.parse(await file.readFile('utf8'));
@@ -284,7 +288,8 @@ async function modelTrialSummary() {
       id:row.id,
       ...metricsOnly(row,['score','totalCases','usableCases','medianMs','inputTokens','outputTokens','estimatedUsd',...rates]),
       cases:Array.isArray(row.cases) ? row.cases.filter(c => trialCases.has(c?.id)).map(c => ({
-        id:c.id,status:trialStatuses.has(c.status)?c.status:'unavailable',pass:c.pass===true,...metricsOnly(c,['latencyMs','httpStatus'])
+        id:c.id,status:trialStatuses.has(c.status)?c.status:'unavailable',pass:c.pass===true,...metricsOnly(c,['latencyMs','httpStatus']),
+        ...(c.checks ? {checks:Object.fromEntries(checkNames.filter(k => typeof c.checks[k] === 'boolean').map(k => [k,c.checks[k]]))} : {})
       })) : []
     }));
     if (!rows.length) return {available:false};
@@ -301,9 +306,10 @@ const endpoints = new Map([
   ['/api/favorites','PUT'],['/api/events','POST'],['/api/chat','POST,DELETE']
 ]);
 async function api(req, res, url) {
-  if (url === '/api/model-trial') {
+  if (url === '/api/model-trial' || url === '/api/model-trial/gemini-v4') {
     if (req.method !== 'GET') fail(405,'Метод не поддерживается.');
-    return json(res,await modelTrialSummary());
+    const filename = url === '/api/model-trial' ? 'model-trial-report.json' : 'model-trial-gemini-v4-report.json';
+    return json(res,await modelTrialSummary(filename));
   }
   if (['/api/health','/api/status','/healthz'].includes(url)) {
     if (req.method !== 'GET' && req.method !== 'HEAD') fail(405,'Метод не поддерживается.');
