@@ -49,7 +49,7 @@ export const trendA = [
     genres: ['Шутер', 'Экшен'],
     tags: ['классы', 'командный PvP', 'защита от волн', 'кооператив', 'от первого лица', 'стрельба', 'оборона'],
     summary: 'Девять классов играют разные роли при захвате точки и сопровождении вагонетки. В Mann vs. Machine шестеро игроков защищают карту от волн роботов.',
-    platforms: pc, players: party(6, true, 'Шесть мест в кооперативном Mann vs. Machine. В PvP размер команды зависит от режима.'),
+    platforms: pc, players: party(6, true, 'Шесть мест в кооперативном Mann vs. Machine. В PvP размер команды зависит от режима.', { pveMax: 6 }),
     priceRub: 0, hours: null, requirements: minimum('Процессор 1,7 ГГц', 'Совместимость с DirectX 8.1 по спецификации Steam', 0.5, 15, 1, 1),
     modeSourceUrl: 'https://www.teamfortress.com/tobor/'
   },
@@ -78,7 +78,7 @@ export const trendA = [
     genres: ['Экшен', 'Приключение'],
     tags: ['сюжет', 'открытый мир', 'криминал', 'город', 'вождение', 'ограбления', 'стрельба', 'от третьего лица'],
     summary: 'В сюжетной кампании переключайся между тремя героями Лос-Сантоса. В GTA Online есть отдельные кооперативные ограбления с подготовкой и распределением ролей.',
-    platforms: modern, players: party(4, true, 'Сюжет на одного. Классические ограбления в GTA Online рассчитаны на отдельную команду до четырёх.'),
+    platforms: modern, players: party(4, true, 'Сюжет на одного. Классические ограбления в GTA Online рассчитаны на отдельную команду до четырёх.', { soloStory: true }),
     priceRub: 1790, hours: 32, hoursSourceUrl: 'https://www.dekudeals.com/items/grand-theft-auto-v',
     requirements: minimum('Core i7-4770 / FX-9590', 'GTX 1630 4 ГБ / RX 6400 4 ГБ', 8, 105, 3, 3, true),
     modeSourceUrl: 'https://www.rockstargames.com/newswire/article/ak14o883847k5o/gta-online-heists-now-available'
@@ -98,7 +98,7 @@ export const trendA = [
     genres: ['Шутер', 'Тактика'],
     tags: ['тактический шутер', 'эвакуация с добычей', 'от первого лица', 'стрельба', 'поиск снаряжения', 'кооператив', 'командный PvP'],
     summary: 'В Operations отряд ищет добычу и пытается эвакуироваться с карты. Для тех, кто хочет совместную миссию без соревновательного матча, есть отдельная кампания Black Hawk Down.',
-    platforms: modern, players: party(4, true, 'В Operations отряд до трёх; в отдельной кампании Black Hawk Down — до четырёх.'),
+    platforms: modern, players: party(4, true, 'В Operations отряд до трёх; в отдельной кампании Black Hawk Down — до четырёх.', { pveMax: 4 }),
     priceRub: 0, hours: null, requirements: minimum('Core i3-4150 / FX-6300', 'GTX 660 / Radeon HD 7870 / Arc A380', 8, 88, 2, 2),
     modeSourceUrl: 'https://deltaforce.garena.com/en/news/announcement/E6CN8A'
   },
@@ -108,7 +108,7 @@ export const trendA = [
     genres: ['Приключение', 'Экшен'],
     tags: ['сюжет', 'открытый мир', 'криминал', 'вестерн', 'охота', 'лошади', 'стрельба', 'от третьего лица'],
     summary: 'В роли Артура Моргана путешествуй верхом между лагерем банды и городами фронтира. С друзьями можно собрать отряд в отдельном режиме Red Dead Online.',
-    platforms: consoles, players: party(7, true, 'Основной сюжет на одного. В Red Dead Online временный отряд вмещает четырёх, постоянный — до семи.'),
+    platforms: consoles, players: party(7, true, 'Основной сюжет на одного. В Red Dead Online временный отряд вмещает четырёх, постоянный — до семи.', { soloStory: true }),
     priceRub: 1990, hours: 50.5, hoursSourceUrl: 'https://www.dekudeals.com/items/red-dead-redemption-2',
     requirements: minimum('Core i5-2500K / FX-6300', 'GTX 770 2 ГБ / Radeon R9 280 3 ГБ', 8, 150, 2, 3),
     modeSourceUrl: 'https://www.rockstargames.com/newswire/article/51974aa3a8o2k1/Game-Tips-Posse-Up'
@@ -128,7 +128,7 @@ export const trendA = [
     id: 'war-thunder', steamAppId: 236390, chartRank: 23, title: 'War Thunder',
     aliases: ['Вар Тандер', 'Вартандер', 'Тундра', 'Вар тандёр'],
     genres: ['Симулятор', 'Экшен'],
-    tags: ['техника', 'танки', 'авиация', 'командный PvP', 'архив военной техники', 'прокачка техники'],
+    tags: ['техника', 'танки', 'авиация', 'воздушные бои', 'командный PvP', 'архив военной техники', 'прокачка техники'],
     summary: 'Подбирай технику одной нации и выезжай в наземные бои или воздушные сражения. Аркадный и реалистичный режимы по-разному моделируют управление и поиск целей.',
     platforms: consoles, players: party(4, false, 'Звено из четырёх человек может вместе входить в бои.', { squadMax: 4 }),
     priceRub: 0, hours: null, requirements: minimum('Два ядра, 2,2 ГГц', 'GTX 660 / Radeon серии HD 7700', 4, 70, 1, 2),

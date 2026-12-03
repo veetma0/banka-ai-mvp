@@ -39,7 +39,8 @@ test('открытия дня сохраняют порядок, бюджет и
     }
     assert.equal(discoveryMarkup(state, String), page);
     const game = games.find((g) => g.id === id);
-    assert.ok(game.trend && game.priceRub === 0 && game.platforms.includes('PC') && !seen.has(id));
+    assert.ok(game.trend || game.editorialPick, id);
+    assert.ok(game.status === 'available' && game.priceRub === 0 && game.platforms.includes('PC') && !seen.has(id));
     seen.add(id);
     stepQueue(state, id);
     assert.ok(seen.size <= 5);

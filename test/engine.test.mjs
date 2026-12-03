@@ -7,6 +7,19 @@ const offline = (message, options = {}) => answer({ message, games, allowAI: fal
 const ids = (result) => result.recommendations.map((rec) => rec.id);
 const lookup = (id) => games.find((game) => game.id === id);
 
+function assertSelection(reply, matches, request = reply.text) {
+  assert.equal(reply.type, 'recommendations', reply.text);
+  const picks = ids(reply);
+  assert.ok(picks.length >= 2 && picks.length <= 3, `${request} — ожидалось 2–3 игры, получено: ${picks.join(', ')}`);
+  assert.equal(new Set(picks).size, picks.length);
+  for (const { id, reason } of reply.recommendations) {
+    const game = lookup(id);
+    assert.equal(game?.status, 'available', id);
+    assert.ok(matches(game), `${request} → ${id}`);
+    assert.ok(reason?.trim(), id);
+  }
+}
+
 test('co-op, price, duration and a clarification compose across turns', async () => {
   const weekend = await offline('Во что поиграть с другом на выходных?');
   assert.ok(ids(weekend).includes('it-takes-two'));
@@ -15,18 +28,17 @@ test('co-op, price, duration and a clarification compose across turns', async ()
   assert.equal(budget.context.criteria.players, 2);
   assert.ok(ids(budget).every((id) => lookup(id).priceRub <= 1500));
   const short = await offline('А чтобы за 6 часов?', { context: budget.context });
-  assert.ok(ids(short).includes('portal-2'));
-  for (const id of ids(short)) {
-    const g = lookup(id);
-    assert.ok(g.players.coop && (g.coopHours ?? g.hours) <= 6 && g.priceRub <= 1500);
-  }
+  assertSelection(short, g => {
+    const hours = g.coopHours ?? g.hours;
+    return g.players.coop && Number.isFinite(hours) && hours <= 6 &&
+      Number.isFinite(g.priceRub) && g.priceRub <= 1500;
+  });
   assert.match(short.recommendations[0].reason, /кооператив/);
 });
 
 test('story games over two evenings use a stated assumption', async () => {
   const r = await offline('Хочу сюжетную игру, которую можно пройти за два вечера');
-  assert.ok(ids(r).includes('celeste') && ids(r).includes('portal-2'));
-  assert.ok(ids(r).every((id) => lookup(id).tags.includes('сюжет') && lookup(id).hours <= 9));
+  assertSelection(r, g => g.tags.includes('сюжет') && Number.isFinite(g.hours) && g.hours <= 9);
   assert.match(r.text, /9 ч/);
   assert.equal(r.context.criteria.budget, null);
 });
@@ -35,8 +47,83 @@ test('strict platform and genre constraints never leak unsuitable results', asyn
   const r = await offline('Подбери сюжетный хоррор до 500 ₽ для телефона');
   assert.deepEqual(ids(r), []);
   assert.match(r.text, /пока нет/);
-  const strict = await offline('Хочу сюжетный хоррор');
-  assert.deepEqual(ids(strict), []);
+  const strict = await offline('Посоветуй платный сюжетный хоррор на ПК');
+  assertSelection(strict, g => {
+    const traits = [...g.genres, ...g.tags].join(' ');
+    return /сюжет/iu.test(traits) && /хоррор|ужас/iu.test(traits) &&
+      g.priceRub > 0 && g.platforms.includes('PC');
+  });
+});
+
+test('a budget starter includes a paid game, explicit free and paid constraints survive refinements', async () => {
+  const starter = await offline('Подбери игру до 1 500 рублей');
+  assertSelection(starter, g => Number.isFinite(g.priceRub) && g.priceRub <= 1500);
+  assert.ok(ids(starter).some(id => lookup(id).priceRub > 0 && lookup(id).steamAppId));
+
+  const paid = await offline('А только платные?', { context: starter.context });
+  assertSelection(paid, g => g.priceRub > 0 && g.priceRub <= 1500);
+  const tooCheap = await offline('А до 1 рубля?', { context: paid.context });
+  assert.deepEqual(ids(tooCheap), []);
+  assert.match(tooCheap.text, /пока нет/iu);
+  const free = await offline('А бесплатные есть?', { context: tooCheap.context });
+  assertSelection(free, g => g.priceRub === 0);
+
+  const limitedCatalog = ['gta-vi', 'counter-strike-2', 'portal-2'].map(lookup);
+  const onlyMatch = await offline('Покажи только платные игры', { games: limitedCatalog });
+  assert.deepEqual(ids(onlyMatch), ['portal-2']);
+});
+
+test('paid genre requests have multiple matching Steam releases', async () => {
+  for (const [message, genre] of [
+    ['Подбери платные гонки на ПК', 'Гонки'],
+    ['Подбери платные карточные игры на ПК', 'Карточная игра'],
+    ['Посоветуй платную метроидванию на ПК', 'Метроидвания'],
+  ]) {
+    const reply = await offline(message);
+    assertSelection(reply, g => [...g.genres, ...g.tags].some(t => t.toLowerCase() === genre.toLowerCase()) &&
+      g.priceRub > 0 && g.platforms.includes('PC') && g.steamAppId);
+  }
+});
+
+test('cozy co-op on an entry-level PC has multiple matching games', async () => {
+  const cozy = await offline('Подбери уютный кооператив на слабый ПК');
+  assertSelection(cozy, g => {
+    const specs = g.requirements;
+    return /уют|расслаб|спокойн|cozy/iu.test([...g.genres, ...g.tags].join(' ')) &&
+      g.platforms.includes('PC') && g.players.coop && g.players.max >= 2 &&
+      specs?.ramGB > 0 && specs.ramGB <= 4 && specs.gpuTier === 1;
+  });
+});
+
+test('кнопка «Найти похожие» у каждой вышедшей игры открывает две или три другие игры', async () => {
+  for (const seed of games.filter(g => g.status === 'available')) {
+    const reply = await offline('Подбери игры, похожие на ' + seed.title, { mode: 'recommend' });
+    assert.equal(reply.context.criteria.similar, seed.id, seed.title);
+    assertSelection(reply, g => g.id !== seed.id, seed.title);
+  }
+});
+
+test('похожие игры для узких жанров сохраняют основную механику', async () => {
+  const airCombat = game => game.tags.includes('авиация') && game.tags.includes('воздушные бои');
+  for (const [seedId, fits] of [
+    ['dota-2', g => g.genres.includes('MOBA') && g.tags.includes('линии')],
+    ['war-thunder', airCombat],
+    ['ace-combat-8', airCombat],
+    ['street-fighter-6', g => g.genres.includes('Файтинг') && g.tags.includes('дуэли')],
+    ['bloons-td-6', g => g.tags.includes('защита башнями') && g.tags.includes('волны врагов')],
+    ['hearts-of-iron-iv', g => g.tags.includes('глобальная стратегия') && g.tags.includes('управление государством')],
+    ['civilization-vi', g => g.tags.includes('пошаговая стратегия') && g.tags.includes('4X')],
+    ['ea-sports-fc-27', g => g.tags.includes('командный спорт') && g.tags.includes('передачи и удары по воротам')],
+  ]) {
+    const seed = lookup(seedId);
+    const reply = await offline('Подбери игры, похожие на ' + seed.title, { mode: 'recommend' });
+    assertSelection(reply, fits, seed.title);
+    if (seedId === 'ea-sports-fc-27') {
+      for (const { id, reason } of reply.recommendations) {
+        if (lookup(id).tags.includes('хоккей')) assert.match(reason, /хоккей/iu, id);
+      }
+    }
+  }
 });
 
 test('completed titles, the seed title, and disliked genres are excluded', async () => {
@@ -418,7 +505,8 @@ test('broad city RPG requests cover different play styles and dialogue or build 
   assert.equal(builds.type, 'recommendations');
   assert.ok(ids(builds).length > 0);
   const hades = await offline('Мне зашёл Hades, подбери похожую игру');
-  assert.equal(ids(hades)[0], 'binding-of-isaac-rebirth');
+  assertSelection(hades, g => g.id !== 'hades' && g.genres.includes('Рогалик'));
+  assert.match(hades.recommendations[0].reason, /повторные забеги/iu);
 });
 
 test('correction outranks a stale game page, old profile and conflicting model plan, and answers the whole new question', async () => {

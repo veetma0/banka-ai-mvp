@@ -25,6 +25,7 @@ const shapes = {
   check: '<path d="m4 12 5 5L20 6"/>',
   book: '<path d="M3 4c4 0 6 1 9 3 3-2 5-3 9-3v14c-4 0-6 1-9 3-3-2-5-3-9-3zM12 7v14"/>',
   external: '<path d="M13 4h7v7m0-7L10 14M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/>',
+  share: '<path d="M12 14V3m-4 4 4-4 4 4M7 10H5v10h14V10h-2"/>',
   wallet: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="m5 6 12-3v3m4 5h-5v4h5"/>',
   sliders:
     '<path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h3m4 0h11"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',

@@ -6,6 +6,43 @@ export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 export const fail = (status, message) => { throw new ApiError(status, message); };
+const interfaceEvents = new Set([
+  'welcome_view', 'welcome_start', 'welcome_dismiss', 'resume_view', 'resume_click',
+  'collection_share', 'collection_open',
+]);
+const gameEvents = new Set(['pay_click', 'game_open', 'pay_demo']);
+
+export function clientEvent(input, validateGame) {
+  const {type, gameId, amount} = input;
+  if (interfaceEvents.has(type)) {
+    if (Object.keys(input).some(key => key !== 'type')) fail(400, 'Для этого события нужен только его тип.');
+    return {type, gameId:''};
+  }
+  if (!gameEvents.has(type)) fail(400,'Неизвестное событие.');
+  if (gameId) validateGame(gameId);
+  if (amount !== undefined && (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 1000000))
+    fail(400,'Проверьте сумму.');
+  return {type, gameId:gameId || ''};
+}
+
+// Keep counts for the delivered reply, independent of which game the client passed in.
+export function replyEvents(reply, gamesById) {
+  const events = [];
+  if (reply.recommendations.length) events.push(['recommendations']);
+  for (const {id} of reply.recommendations) {
+    if (gamesById.has(id)) events.push(['recommendation_impression', id]);
+  }
+  if (reply.type === 'guide') {
+    const game = gamesById.get(reply.activeGameId);
+    events.push(['guide', game?.id || '']);
+    const guide = game?.guides?.find(item => item.topic === reply.progress?.topic);
+    if (!reply.progress?.unverified && guide && reply.sources.some(source => source.url === guide.sourceUrl))
+      events.push(['guide_topic', game.id]);
+  }
+  if (reply.mode !== 'ai') events.push(['catalog_answer']);
+  return events;
+}
+
 export function boundedText(value, max) {
   if (typeof value !== 'string' || value.length > max) fail(400,'Проверьте длину текстового поля.');
   return value.trim();
@@ -16,7 +53,8 @@ const legacyMobile = value => typeof value === 'string' && /^(?:android|ios|mobi
 // conversation filter as well, but keep the rest of the profile, history and progress.
 export function migrateStoredSpace(space) {
   const resetProfile = legacyMobile(space.profile?.platform);
-  const resetFilter = legacyMobile(space.context?.criteria?.platform);
+  const resetFilter = legacyMobile(space.context?.criteria?.platform) &&
+    space.context.criteria.mobileRequested !== true;
   if (resetProfile) space.profile.platform = '';
   if (resetFilter) space.context.criteria.platform = null;
   return resetProfile || resetFilter;
@@ -43,6 +81,7 @@ export function chatInput(input, validateGame) {
   for (const key of ['platform','genres','played','budget','players','hours','hardware']) {
     if (Object.hasOwn(validated,key)) filters[key] = validated[key];
   }
+  if (legacyMobile(input.filters?.platform)) filters.platform = 'Mobile';
   return {message, gameId: input.gameId || undefined, mode, filters, requestId: input.requestId || undefined};
 }
 
@@ -121,6 +160,8 @@ export function publicReply(result, fallbackReason) {
     gameIds: recommendations.map(r => r.id), sources: result.sources || [], mode: result.mode,
     provider: result.mode === 'ai' ? 'cometapi' : 'catalog'};
   const context = result.context || {};
+  if (result.type === 'recommendations' && context.criteria)
+    reply.platform = context.criteria.platform || '';
   const active = Object.hasOwn(result,'activeGameId') ? result.activeGameId : context.activeGameId;
   reply.awaitingGame = Boolean(context.awaitingGame);
   reply.activeGameId = reply.awaitingGame ? null : active || null;
@@ -131,7 +172,10 @@ export function publicReply(result, fallbackReason) {
     if (entry) reply.progress = Object.fromEntries(['topic','step','stage','closed','unverified'].filter(key=>entry[key]!==undefined).map(key=>[key,entry[key]]));
   }
   if (Array.isArray(result.suggestions)) reply.suggestions=result.suggestions.slice(0,4);
-  if (result.mode !== 'ai') reply.fallbackReason = fallbackReason || result.fallbackReason || 'catalog';
+  if (result.mode !== 'ai') {
+    const reason = result.fallbackReason;
+    reply.fallbackReason = reason && reason !== 'quota' ? reason : fallbackReason || reason || 'catalog';
+  }
   return reply;
 }
 

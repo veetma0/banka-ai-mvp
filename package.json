@@ -1,6 +1,6 @@
 {
   "name": "banka-ai",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Персональный игровой помощник BANKA AI",

@@ -138,3 +138,20 @@ test('v4 counts invented budgets and a directly recommended puzzle as model erro
   assert.equal(price.pass, false);
   assert.equal(coop.pass, false);
 });
+
+test('guide acceptance reports model topic selection separately from supported player-facing answers', async () => {
+  const tried = [];
+  const report = await runBenchmark({
+    suite: 'guides-v5', apiKey: token,
+    fetchImpl: async (_url, request) => {
+      tried.push(JSON.parse(request.body).model);
+      return plannerResponse({ intent:'guide', guide:null });
+    },
+  });
+  const row = report.rows[0];
+  assert.equal(row.totalCases, 7);
+  assert.deepEqual(tried, Array(7).fill('gemini-3.5-flash-lite'));
+  assert.ok(row.cases.filter(c => c.id !== 'help-unverified').every(c => c.checks.exactGuide === false && !c.pass));
+  assert.equal(row.cases.find(c => c.id === 'help-quest').checks.source, true);
+  assert.equal(row.cases.find(c => c.id === 'help-unverified').pass, true);
+});

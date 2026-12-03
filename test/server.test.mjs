@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Readable } from 'node:stream';
-import { mkdtemp, copyFile, writeFile, rm } from 'node:fs/promises';
+import { postChat } from '../test-support/post-chat.mjs';
+import { mkdtemp, copyFile, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,8 +12,9 @@ test('параллельные вкладки соблюдают общий бю
   const dir = await mkdtemp(path.join(tmpdir(), 'banka-budget-'));
   t.after(() => rm(dir, {recursive:true,force:true}));
   const project = fileURLToPath(new URL('../',import.meta.url));
-  for (const file of ['server.mjs','shared.mjs','model-config.mjs']) await copyFile(path.join(project,file),path.join(dir,file));
-  await writeFile(path.join(dir,'catalog.mjs'), 'export const games=[{id:"hades"}]');
+  await mkdir(path.join(dir,'public'));
+  for (const file of ['server.mjs','shared.mjs','model-config.mjs','collection-preview.mjs','public/collections.js','public/icons.js','public/index.html']) await copyFile(path.join(project,file),path.join(dir,file));
+  await writeFile(path.join(dir,'catalog.mjs'), 'export const games=[{id:"hades", title:"Hades", image:"/assets/games/hades.webp"}]');
   await writeFile(path.join(dir,'engine.mjs'), `
     export async function answer({message, allowAI}) {
       await new Promise(resolve => setTimeout(resolve,30));
@@ -37,18 +38,7 @@ test('параллельные вкладки соблюдают общий бю
   const server = createAppServer();
   const ledger = new DatabaseSync(path.join(database,'banka.sqlite'));
   t.after(() => ledger.close());
-  function send(message,cookie='') {
-    const req = Readable.from([Buffer.from(JSON.stringify({message}))]);
-    Object.assign(req,{method:'POST',url:'/api/chat',headers:{host:'localhost','content-type':'application/json',cookie},socket:{remoteAddress:'127.0.0.1'}});
-    return new Promise(resolve => {
-      const headers = {};
-      const res = {
-        setHeader(k,v){headers[k]=v;}, writeHead(status){this.status=status;this.headersSent=true;},
-        end(value){resolve({status:this.status, data:JSON.parse(value),cookie:headers['Set-Cookie']?.split(';')[0]});}
-      };
-      server.emit('request',req,res);
-    });
-  }
+  const send = (message,cookie) => postChat(server,{message},cookie);
   const runs = await Promise.all([send('первый'),send('второй')]);
   assert.deepEqual(runs.map(r=>r.status),[200,200]);
   assert.deepEqual(runs.map(r=>r.data.reply.mode).sort(),['ai','catalog']);

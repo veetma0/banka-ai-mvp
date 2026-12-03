@@ -95,6 +95,27 @@ test('D1 session persists preferences, demo shelf, chat history and payment even
   assert.equal((await call('/api/logout', 'POST')).body.favorites.length, 0);
 });
 
+test('D1 records first visits once and accepts only event names for onboarding, return and sharing', async t => {
+  const {client, sqlite} = await fixture();
+  t.after(() => sqlite.close());
+  const call = client();
+  await call('/api/bootstrap');
+  await call('/api/bootstrap');
+  await call('/api/login','POST',{username:'admin',password:'admin'});
+  await call('/api/bootstrap');
+  for (const type of ['welcome_view','welcome_start','welcome_dismiss','resume_view','resume_click','collection_share','collection_open']) {
+    assert.equal((await call('/api/events','POST',{type})).status,200);
+  }
+  assert.equal((await call('/api/events','POST',{type:'collection_share',gameId:'hades'})).status,400);
+  assert.equal((await call('/api/events','POST',{type:'first_visit'})).status,400);
+  assert.equal(sqlite.prepare("SELECT n FROM events WHERE type='first_visit'").get().n,1);
+  assert.equal(sqlite.prepare("SELECT n FROM events WHERE type='visit'").get().n,3);
+  assert.deepEqual({...sqlite.prepare("SELECT game,n FROM events WHERE type='collection_share'").get()},{game:'',n:1});
+  const guide = await call('/api/chat','POST',{message:'Как победить Маргита в Elden Ring?'});
+  assert.equal(guide.status,200);
+  assert.equal(sqlite.prepare("SELECT game FROM events WHERE type='guide_topic'").get().game,'elden-ring');
+});
+
 test('avatar survives preference edits and account switches, stays private and can be removed', async (t) => {
   const { client, sqlite } = await fixture();
   t.after(() => sqlite.close());

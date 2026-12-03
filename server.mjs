@@ -2,13 +2,14 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { games } from './catalog.mjs';
+import { collectionPreview } from './collection-preview.mjs';
 import { answer } from './engine.mjs';
 import { MODEL_PRICES, modelSettings } from './model-config.mjs';
-import { defaultProfile, demoGames, ApiError, fail, chatInput, historyForModel, repeatedExchange, migrateStoredSpace, persistSpaceMigration, editProfile, userInfo, publicReply, appendExchange } from './shared.mjs';
+import { defaultProfile, demoGames, ApiError, fail, clientEvent, replyEvents, chatInput, historyForModel, repeatedExchange, migrateStoredSpace, persistSpaceMigration, editProfile, userInfo, publicReply, appendExchange } from './shared.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 if (existsSync(path.join(root, '.env'))) process.loadEnvFile(path.join(root, '.env'));
@@ -34,7 +35,7 @@ const cookieName = 'banka_session';
 const sessionAge = 30 * 24 * 3600;
 const day = () => new Date().toISOString().slice(0, 10);
 const clock = () => Math.floor(Date.now() / 1000);
-const validGameIds = new Set(games.map(game => game.id));
+const gamesById = new Map(games.map(game => [game.id, game]));
 
 
 mkdirSync(dataDir, {recursive: true, mode: 0o700});
@@ -94,6 +95,7 @@ function report() {
       FROM events GROUP BY day,type ORDER BY day DESC,type`).all(),
     games: db.prepare(`SELECT day,game,type AS event,SUM(n) AS total FROM events
       WHERE game<>'' GROUP BY day,game,type ORDER BY day DESC,total DESC`).all(),
+    retention: db.prepare(readFileSync(path.join(root, 'scripts/retention-cohorts.sql'), 'utf8')).all(),
     provider: db.prepare(`SELECT day,status,COUNT(*) AS calls,SUM(input) AS inputTokens,SUM(output) AS outputTokens,
       ROUND(SUM(micros)/1000000.0,6) AS estimatedUsd FROM calls GROUP BY day,status ORDER BY day DESC`).all()
   };
@@ -121,10 +123,10 @@ function getSession(req, res) {
   }
   const id = randomUUID();
   db.prepare('INSERT INTO visitors(id, token, seen) VALUES (?,?,?)').run(id, newCookie(req, res), clock());
-  return {id, demo: 0};
+  return {id, demo: 0, isNew: true};
 }
 function ensureSpace(session) {
-  const initialFavorites = session.demo ? demoGames.filter(id => validGameIds.has(id)) : [];
+  const initialFavorites = session.demo ? demoGames.filter(id => gamesById.has(id)) : [];
   db.prepare('INSERT OR IGNORE INTO spaces(visitor,demo,profile,favorites) VALUES (?,?,?,?)')
     .run(session.id, session.demo, JSON.stringify(defaultProfile()), JSON.stringify(initialFavorites));
   const row = db.prepare('SELECT profile,favorites,history,context FROM spaces WHERE visitor=? AND demo=?').get(session.id, session.demo);
@@ -222,7 +224,7 @@ async function body(req) {
   return value;
 }
 function gameId(id) {
-  if (!validGameIds.has(id)) fail(400,'Этой игры нет в каталоге.');
+  if (!gamesById.has(id)) fail(400,'Этой игры нет в каталоге.');
   return id;
 }
 
@@ -251,15 +253,11 @@ async function chat(req, res, session, ip) {
     settle(booking.id,result);
   }
   const reply = publicReply(result, booking.reason);
-  const { recommendations } = reply;
   const history = appendExchange(space.history, message, reply, input);
   transaction(() => {
     db.prepare('UPDATE spaces SET history=?,context=? WHERE visitor=? AND demo=?')
       .run(JSON.stringify(history), JSON.stringify(result.context || {}),session.id,session.demo);
-    if (recommendations.length) record(session.id,'recommendations');
-    for (const rec of recommendations) if (validGameIds.has(rec.id)) record(session.id,'recommendation_impression',rec.id);
-    if (reply.type === 'guide') record(session.id,'guide',input.gameId || '');
-    if (reply.mode !== 'ai') record(session.id,'catalog_answer');
+    for (const [type, game] of replyEvents(reply, gamesById)) record(session.id, type, game);
   });
   return json(res,{reply,history});
 }
@@ -270,8 +268,14 @@ const trialStatuses = new Set([
   'skipped_budget', 'skipped_unavailable'
 ]);
 const trialCases = new Set(['party-and-budget','contextual-refinement','specific-game-guide','unverified-patch',
-  'cs2-similar-shooter','cs2-relative-price','coop-no-puzzles']);
-const checkNames = ['intent','modelReference','reference','grounded','follows','price','constraints','modelPrice','modelExclusion'];
+  'cs2-similar-shooter','cs2-relative-price','coop-no-puzzles',
+  'help-quest','help-boss','help-build','help-leveling','help-graphics','help-beginner','help-unverified']);
+const checkNames = ['intent','modelReference','reference','grounded','follows','price','constraints','modelPrice','modelExclusion','game','exactGuide','source','abstains'];
+const trialFiles = new Map([
+  ['/api/model-trial', 'model-trial-report.json'],
+  ['/api/model-trial/gemini-v4', 'model-trial-gemini-v4-report.json'],
+  ['/api/model-trial/guides-v5', 'model-trial-guides-v5-report.json'],
+]);
 function metricsOnly(source, fields) {
   return Object.fromEntries(fields.map(key => [key, Number.isFinite(source[key]) && source[key] >= 0 ? source[key] : null]));
 }
@@ -306,10 +310,9 @@ const endpoints = new Map([
   ['/api/favorites','PUT'],['/api/events','POST'],['/api/chat','POST,DELETE']
 ]);
 async function api(req, res, url) {
-  if (url === '/api/model-trial' || url === '/api/model-trial/gemini-v4') {
+  if (trialFiles.has(url)) {
     if (req.method !== 'GET') fail(405,'Метод не поддерживается.');
-    const filename = url === '/api/model-trial' ? 'model-trial-report.json' : 'model-trial-gemini-v4-report.json';
-    return json(res,await modelTrialSummary(filename));
+    return json(res,await modelTrialSummary(trialFiles.get(url)));
   }
   if (['/api/health','/api/status','/healthz'].includes(url)) {
     if (req.method !== 'GET' && req.method !== 'HEAD') fail(405,'Метод не поддерживается.');
@@ -323,7 +326,13 @@ async function api(req, res, url) {
   const ip = visitorIp(req);
   throttle('api/'+ip,240);
   let session = getSession(req,res);
-  if (url === '/api/bootstrap') { record(session.id,'visit'); return json(res,bootstrap(session)); }
+  if (url === '/api/bootstrap') {
+    transaction(() => {
+      if (session.isNew) record(session.id, 'first_visit');
+      record(session.id, 'visit');
+    });
+    return json(res,bootstrap(session));
+  }
   if (url === '/api/login' || url === '/api/logout') {
     if (url.endsWith('login')) {
       const credentials = await body(req);
@@ -365,19 +374,26 @@ async function api(req, res, url) {
     });
     return json(res,{favorites});
   }
-  const {type,gameId:id,amount} = await body(req);
-  if (!['pay_click','game_open','pay_demo'].includes(type)) fail(400,'Неизвестное событие.');
-  if (id) gameId(id);
-  if (amount !== undefined && (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 1000000)) fail(400,'Проверьте сумму.');
-  record(session.id,type,id || '');
+  const clientAction = clientEvent(await body(req), gameId);
+  record(session.id, clientAction.type, clientAction.gameId);
   return json(res,{ok:true});
 }
 
 const types = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
   '.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpeg':'image/jpeg','.jpg':'image/jpeg','.avif':'image/avif',
   '.ico':'image/x-icon','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.mp4':'video/mp4','.webm':'video/webm','.txt':'text/plain; charset=utf-8'};
+let collectionShell;
 function staticFile(req,res,pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') fail(405,'Метод не поддерживается.');
+  if (pathname === '/picks' || pathname.startsWith('/picks/')) {
+    collectionShell ??= readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+    const preview = collectionPreview(collectionShell, pathname.slice('/picks/'.length), gamesById);
+    res.writeHead(preview.status, {
+      'Content-Type': types['.html'], 'Content-Length': Buffer.byteLength(preview.html),
+      'Cache-Control': 'public, max-age=300',
+    });
+    return res.end(req.method === 'HEAD' ? undefined : preview.html);
+  }
   if (pathname.includes('\\') || pathname.includes('\0') || pathname.split('/').some(s=>s.startsWith('.'))) fail(404,'Страница не найдена.');
   let file = path.resolve(publicDir,'.'+pathname);
   if (file !== publicDir && !file.startsWith(publicDir+path.sep)) fail(404,'Страница не найдена.');

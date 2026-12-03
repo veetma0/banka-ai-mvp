@@ -153,6 +153,41 @@
   letter-spacing: .04em;
 }
 .companion-mark { width: 23px; height: 23px; }
+.companion-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  min-height: 34px;
+  padding: 4px 10px;
+  background: transparent;
+  color: #cecdc7;
+  border: 1px solid #494b47;
+  border-radius: 8px;
+  font-size: .82rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.companion-share:hover { color: #e5f6ce; border-color: #94a184; background: #232720; }
+@media (pointer: coarse) { .companion-share { min-height: 44px; } }
+.collection-view { max-width: 1030px; margin-inline: auto; }
+.collection-view .library-head { align-items: center; gap: 12px; }
+.collection-view .library-head .secondary { flex-shrink: 0; min-height: 44px; }
+.collection-view .card-grid { grid-template-columns: repeat(auto-fit, minmax(min(240px,100%),1fr)); }
+.collection-view .card-grid:has(> :nth-child(2):last-child) { max-width: 700px; }
+.collection-view .game-card { max-width: 360px; }
+.share-dialog label { display: block; margin: 18px 0 7px; }
+.share-dialog input {
+  width: 100%; padding: 10px 12px; min-height: 44px; border: 1px solid #66685f;
+  background: #202123; color: #f0efe8; border-radius: 8px; font: inherit;
+}
+.share-dialog p { margin: 10px 0 0; color: var(--muted); font-size: .88rem; }
+@media (max-width: 600px) {
+  .collection-view .library-head { align-items: flex-start; flex-direction: column; }
+  .collection-view .card-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .collection-view .game-card:only-child { grid-column: 1/-1; }
+}
 .companion-answer-text { max-width: 80ch; color: #ecece8; }
 .companion-games {
   display: grid;
@@ -218,6 +253,7 @@
   font-weight: 650;
 }
 .companion-detail { padding: 4px 10px; background: #343633; color: #f0f3e5; }
+.companion-store { background: #d6f690; color: #1d2710; }
 .companion-detail:hover { text-decoration: underline; text-underline-offset: .2em; }
 .companion-guide {
   margin-left: auto;

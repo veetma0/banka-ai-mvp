@@ -16,6 +16,7 @@ test('pilot evaluates a pinned deployment once and preserves its serving model a
   await mkdir(scripts);
   const launcher = join(scripts, 'start-pilot.mjs');
   await copyFile(new URL('../scripts/start-pilot.mjs', import.meta.url), launcher);
+  await copyFile(new URL('../model-config.mjs', import.meta.url), join(root, 'model-config.mjs'));
   await writeFile(
     join(scripts, 'benchmark-models.mjs'),
     `
@@ -56,6 +57,10 @@ test('pilot evaluates a pinned deployment once and preserves its serving model a
   assert.equal(await readFile(join(data, 'model-trial-report.json'), 'utf8'), originalText);
   assert.deepEqual(await launch(undefined, both), ['fixture-original', '0.11', '0.22']);
   assert.deepEqual(await launch(undefined, ['--compare-gemini-v4']), [null, '0.3', '1.1']);
+  const guides = [...both, '--verify-guides-v5'];
+  assert.deepEqual(await launch('operator-model', guides), pinned);
+  assert.deepEqual(await launch('operator-model', guides), pinned);
+  assert.equal(JSON.parse(await readFile(join(data, 'model-trial-guides-v5-report.json'), 'utf8')).suite, 'guides-v5');
   assert.deepEqual(
     (await readFile(join(data, 'attempts'), 'utf8'))
       .trim()
@@ -64,6 +69,7 @@ test('pilot evaluates a pinned deployment once and preserves its serving model a
     [
       [0.05, 45000, 'original'],
       [0.05, 26000, 'gemini-v4'],
+      [0.05, 45000, 'guides-v5'],
     ],
   );
 });

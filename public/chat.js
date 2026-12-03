@@ -1,5 +1,6 @@
 import { offerMarkup } from './offers.js';
 import { poster } from './hub.js';
+import { purchaseOptions, walletUrl } from './wallets.js';
 
 const fallbackCopy = {
   no_key: 'Модель не подключена. Ответ из каталога.',
@@ -9,6 +10,7 @@ const fallbackCopy = {
   busy: 'Модель занята. Ответ из каталога.',
   provider_limit: 'Провайдер временно ограничил запросы. Ответ из каталога.',
   timeout: 'Модель не успела ответить. Ответ из каталога.',
+  context_limit: 'Диалог превысил лимит модели. Ответ подготовлен по каталогу.',
   invalid_response: 'Ответ модели не прошёл проверку. Использован каталог.',
   provider_error: 'AI-сервис временно недоступен. Ответ из каталога.',
   catalog_unavailable: 'Каталог временно недоступен.',
@@ -19,10 +21,49 @@ const starterPrompts = [
   { icon: 'coins', label: 'Найти игру до 1 500 ₽', query: 'Подбери игру до 1 500 рублей' },
 ];
 
+const guideExamples = [
+  ['skyrim-special-edition', 'Задание', 'Открыть дверь с когтем', 'Как в Skyrim открыть дверь с Золотым когтем?'],
+  ['elden-ring', 'Босс', 'Пережить прыжок Маргита', 'Как в Elden Ring пережить прыжок Маргита с молотом?'],
+  ['cyberpunk-2077', 'Билд', 'Собрать нетраннера', 'Как собрать билд нетраннера в Cyberpunk 2077?'],
+  ['hades', 'Прокачка', 'Подготовиться к побегу', 'Что прокачать для первого побега в Hades?'],
+  ['cyberpunk-2077', 'Графика', 'Разобраться с просадками FPS', 'Cyberpunk 2077 на ПК подтормаживает. Что проверить сначала?'],
+  ['path-of-exile', 'Первые шаги', 'Добраться с берега в город', 'Впервые запустил Path of Exile. Что делать на берегу?'],
+];
+function guideExamplesMarkup(getGame, esc, ic) {
+  const tiles = guideExamples.flatMap(([id, category, label, query]) => {
+    const game = getGame(id);
+    if (!game?.guides?.length) return [];
+    return [`<button type="button" class="guide-example" data-suggest="${esc(query)}" data-game-id="${esc(id)}">
+      <img src="${esc(game.image)}" alt="" width="58" height="46" loading="lazy">
+      <span><small>${esc(category)} · ${esc(game.title)}</small><b>${esc(label)}</b></span>${ic('arrow', 15)}</button>`];
+  });
+  return tiles.length ? `<details class="guide-examples"><summary>${ic('book', 18)} Примеры вопросов по прохождению ${ic('chevron', 16)}</summary>
+    <div class="guide-example-grid">${tiles.join('')}</div></details>` : '';
+}
+
 export function fitMessageField(field) {
   if (field?.tagName !== 'TEXTAREA') return;
   field.style.height = 'auto';
   field.style.height = field.scrollHeight + 'px';
+}
+
+export function chatRequestId(crypto = globalThis.crypto) {
+  if (crypto?.randomUUID) return crypto.randomUUID();
+  // randomUUID requires HTTPS, while getRandomValues also works on local-network HTTP.
+  if (crypto?.getRandomValues) return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+}
+
+export function receivedChatHistory(data) {
+  const history = data?.history;
+  const replyText = data?.reply?.text;
+  if (!Array.isArray(history) || history.length < 2 || typeof replyText !== 'string' || !replyText.trim() ||
+      history.at(-1)?.role !== 'assistant' ||
+      !history.every(turn => turn?.role === 'assistant' || turn?.role === 'user') ||
+      !history.some(turn => turn.role === 'assistant' && turn.reply?.text === replyText)) {
+    throw new Error('Сервер прислал неполный ответ. Попробуй повторить запрос.');
+  }
+  return history;
 }
 
 export function bindPromptForm(form) {
@@ -49,7 +90,8 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
   const active = !pending && !chatError && !needsGame && visibleId ? getGame(visibleId) : null;
   const hasConversation = Boolean(history.length || pending || failedRequest);
   const lock = pending ? 'disabled' : '';
-  const gameUrl = game => '#game/' + esc(encodeURIComponent(game.id));
+  const gameUrl = (game, platform) => '#game/' + esc(encodeURIComponent(game.id)) +
+    (platform ? '?platform=' + encodeURIComponent(platform) : '');
   const mark = '<img class="companion-mark" src="/assets/mark.svg" alt="" width="24" height="24">';
   const account = state.user?.isDemo ? 'demo' : 'guest';
   const previousLog = root.querySelector('.companion-thread');
@@ -68,18 +110,22 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
   function mine(text) {
     return `<article class="companion-mine" aria-label="Твой запрос"><p>${esc(text)}</p></article>`;
   }
-  function recommendation(rec) {
+  function recommendation(rec, requestedPlatform) {
     const game = getGame(rec.id);
     if (!game) return '';
     const id = esc(game.id);
     const saved = state.favorites?.includes(game.id) || false;
+    const {platform, wallet, freeStore} = purchaseOptions(game, requestedPlatform);
+    const details = gameUrl(game, platform);
+    const store = wallet ? `<a class="companion-detail companion-store" href="${esc(walletUrl(wallet,game.id))}" data-handoff="${id}" target="_blank" rel="noreferrer" aria-label="${esc(wallet.action)} через BANKA PAY, ${esc(game.title)}">${ic('wallet',15)} ${esc(wallet.action)} ${ic('external',12)}</a>` :
+      freeStore ? `<a class="companion-detail companion-store" href="${esc(freeStore.url)}" target="_blank" rel="noreferrer">${esc(freeStore.label)} ${ic('external',12)}</a>` : '';
     return `<article class="companion-game">
-      <div class="companion-cover"><a href="${gameUrl(game)}" aria-label="Подробнее об игре ${esc(game.title)}">${poster(game,esc)}</a>
+      <div class="companion-cover"><a href="${details}" aria-label="Подробнее об игре ${esc(game.title)}">${poster(game,esc)}</a>
       <button type="button" class="save ${saved ? 'saved' : ''}" aria-label="${saved ? 'Убрать из избранного' : 'В избранное'}: ${esc(game.title)}" aria-pressed="${saved}" data-save="${id}">${ic('bookmark',16)}</button></div>
       <div class="companion-game-body"><div class="companion-genre">${esc((game.genres || []).slice(0,2).join(' · '))}</div>
-      <h3><a href="${gameUrl(game)}">${esc(game.title)}</a></h3>${rec.reason ? `<p>${esc(rec.reason)}</p>` : ''}
+      <h3><a href="${details}">${esc(game.title)}</a></h3>${rec.reason ? `<p>${esc(rec.reason)}</p>` : ''}
       ${offerMarkup(game,{compact:true})}
-      <div class="companion-game-actions"><a class="companion-detail" href="${gameUrl(game)}">Об игре ${ic('right',13)}</a>${game.guides?.length ? `<button type="button" class="companion-guide" data-open-guide="${id}" ${lock}>${ic('book',14)} Гайд</button>` : ''}</div>
+      <div class="companion-game-actions">${store}<a class="companion-detail" href="${details}">Об игре ${ic('right',13)}</a>${game.guides?.length ? `<button type="button" class="companion-guide" data-open-guide="${id}" ${lock}>${ic('book',14)} Гайд</button>` : ''}</div>
       </div></article>`;
   }
   function guideText(text, reply) {
@@ -91,30 +137,35 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
   function turn(message) {
     if (message.role === 'user') return mine(message.text);
     const reply = message.reply || {};
-    const recs = (reply.recommendations || []).map(recommendation).join('');
+    const suggested = Array.isArray(reply.recommendations) ? reply.recommendations : [];
+    const knownRecs = suggested.filter(rec => rec && getGame(rec.id));
+    const recs = knownRecs.map(rec => recommendation(rec, reply.platform ?? state.profile?.platform)).join('');
+    const share = recs && knownRecs.length <= 3 ? `<button type="button" class="companion-share" data-share-picks="${esc(knownRecs.map(rec => rec.id).join(','))}">${ic('share',16)} Поделиться подборкой</button>` : '';
     const missing = reply.progress?.unverified || reply.type === 'clarification' || (reply.type === 'recommendations' && !recs);
     return `<article class="companion-response ${missing ? 'companion-clarify' : ''}" aria-label="Ответ BANKA AI">
-      <div class="companion-byline">${mark}<strong>BANKA AI</strong></div>
+      <div class="companion-byline">${mark}<strong>BANKA AI</strong>${share}</div>
       ${guideText(String(reply.text || message.text || ''),reply)}
       ${recs ? `<div class="companion-games" aria-label="Подходящие игры">${recs}</div>` : ''}
+      ${suggested.length > knownRecs.length ? '<p class="companion-answer-text">В подборке есть игры, для которых не загрузились карточки. <button class="text-link" type="button" data-action="reload">Обновить каталог</button></p>' : ''}
     </article>`;
   }
   const starter = `<div class="companion-welcome"><div>
     <h2>С чего <em>начнём?</em></h2>
     <p>Спроси про игру или расскажи, во что хочется сыграть.</p></div></div>
-    <div class="companion-starters" role="group" aria-label="Начать подбор">${starterPrompts.map(s => `<button type="button" data-suggest="${esc(s.query)}"><span class="starter-symbol">${ic(s.icon,19)}</span><span>${esc(s.label)}</span>${ic('arrow',15)}</button>`).join('')}</div>`;
+    <div class="companion-starters" role="group" aria-label="Начать подбор">${starterPrompts.map(s => `<button type="button" data-suggest="${esc(s.query)}"><span class="starter-symbol">${ic(s.icon,19)}</span><span>${esc(s.label)}</span>${ic('arrow',15)}</button>`).join('')}</div>
+    ${!hasConversation ? guideExamplesMarkup(getGame, esc, ic) : ''}`;
   const previousGame = previous?.type === 'guide' && !needsGame ? active : null;
   let prompts = Array.isArray(previous?.suggestions) ? previous.suggestions : [];
-  if (previous?.type === 'recommendations' && previous.recommendations?.length) {
+  if (previous?.type === 'recommendations' && Array.isArray(previous.recommendations) && previous.recommendations.length) {
     const controls = ['Другие варианты'];
-    if (previous.recommendations.some(rec => getGame(rec.id)?.priceRub > 0)) controls.push('А подешевле?');
+    if (previous.recommendations.some(rec => getGame(rec?.id)?.priceRub > 0)) controls.push('А подешевле?');
     const details = prompts.filter(item => {
       const query = typeof item === 'string' ? item : item?.query;
       return !/другие.*вариант|ещ[её] вариант|подешевле/i.test(query);
     });
     prompts = [...details.slice(0,4 - controls.length), ...controls];
   }
-  const materials = (previous?.sources || []).filter(item => {
+  const materials = (Array.isArray(previous?.sources) ? previous.sources : []).filter(item => {
     try { return typeof item?.title === 'string' && new URL(item.url).protocol === 'https:'; }
     catch { return false; }
   });

@@ -44,7 +44,9 @@ test('«если люблю» различает конкретную игру �
   assert.ok(genre.recommendations.length);
   const title = await say('Во что поиграть, если люблю Hades?');
   assert.equal(title.context.criteria.similar, 'hades');
-  assert.equal(title.recommendations[0].id, 'binding-of-isaac-rebirth');
+  const [closest] = cardGames(title);
+  assert.notEqual(closest.id, 'hades');
+  assert.ok(closest.genres.includes('Рогалик') && closest.genres.includes('Экшен'), closest.id);
 });
 
 test('исключение механики сохраняет подбор и убирает противоречащие ему подсказки', async () => {

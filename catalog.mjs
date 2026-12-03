@@ -3,6 +3,9 @@ import { trendA } from './catalog-trends-a.mjs';
 import { trendB } from './catalog-trends-b.mjs';
 import { trendC } from './catalog-trends-c.mjs';
 import { premieres } from './catalog-premieres.mjs';
+import { discoveryGames } from './catalog-discovery.mjs';
+import { specialtyGames } from './catalog-specialties.mjs';
+import { arcadeGames } from './catalog-arcade.mjs';
 import { guidesById } from './guide-library.mjs';
 
 // Reviewed on the date below. Prices are fixtures denominated in RUB, never live quotes.
@@ -284,5 +287,6 @@ export const games = [
       guide('Как настроить сложность и прицеливание?', ['сложность', 'сложно', 'прицел', 'помощь', 'новичку', 'энергия', 'настройки', 'Assist Mode'], 'Открой параметры Assist Mode. Если часто кончается энергия для телекинеза, увеличь скорость её восстановления. Если сложно наводиться в движении, включи Aim Snap — при прицеливании камера захватит цель. Получаемый урон и перезарядку оружия можно настроить отдельно.', 'Remedy · настройки Assist Mode', 'https://legacy.controlgame.com/de/control-august-update-notes/')
     ]
   }),
-  ...[...trendA, ...trendB, ...trendC, ...premieres].map(record)
+  ...[...trendA, ...trendB, ...trendC, ...premieres].map(record),
+  ...[...discoveryGames, ...specialtyGames, ...arcadeGames].map(game => record({ ...game, editorialPick: true }))
 ];

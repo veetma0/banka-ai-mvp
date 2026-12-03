@@ -6,15 +6,25 @@ const wallets = [
 ];
 
 export function gameWallets(game) {
-  if (game.status !== 'available' || game.priceRub === 0) return [];
+  if (game.status !== 'available' || game.priceRub === 0 || !Array.isArray(game.platforms)) return [];
   const sale = game.ownedOnlyPlatforms ? {...game, platforms:game.platforms.filter(p => !game.ownedOnlyPlatforms.includes(p))} : game;
   return wallets.filter(wallet => wallet.matches(sale));
 }
 
 export function preferredWallet(available, platform = '') {
   if (typeof platform !== 'string') return available[0];
-  const id = /^PS/.test(platform) ? 'playstation' : platform.startsWith('Xbox') ? 'xbox' : platform.startsWith('Switch') ? 'nintendo' : 'steam';
+  const id = /^(?:PS|PlayStation)/.test(platform) ? 'playstation' : platform.startsWith('Xbox') ? 'xbox' : platform.startsWith('Switch') ? 'nintendo' : 'steam';
   return available.find(item => item.id === id) || available[0];
+}
+
+export function purchaseOptions(game, requestedPlatform) {
+  const platforms = game.platforms || [];
+  const platform = platforms.find(item => item === requestedPlatform ||
+    (requestedPlatform === 'PlayStation' && /^PS[45]$/.test(item)) ||
+    (requestedPlatform === 'Xbox' && item.startsWith('Xbox'))) || platforms[0] || '';
+  const ownedOnly = Boolean(game.ownedOnlyPlatforms?.includes(platform));
+  const wallets = Number.isFinite(game.priceRub) && game.priceRub > 0 && !ownedOnly ? gameWallets(game) : [];
+  return {platform, ownedOnly, wallets, wallet:preferredWallet(wallets, platform), freeStore:freeGameStore(game, platform)};
 }
 
 export function walletUrl(wallet, gameId) {
@@ -30,6 +40,8 @@ const psProduct = id => 'https://store.playstation.com/en-us/product/' + id + '/
 const xbox = path => 'https://www.xbox.com/en-US/games/store/' + path;
 const nintendo = slug => 'https://www.nintendo.com/us/store/products/' + slug + '/';
 const freeEditions = {
+  predecessor: {PS5:'https://store.playstation.com/en-us/concept/10003763', xbox:xbox('predecessor/9NKVBTRRWH6V')},
+  'smite-2': {PS5:'https://store.playstation.com/en-us/concept/10009245', xbox:'https://www.xbox.com/en-US/games/store/p/9NV8W1KJSQLL'},
   'pubg-battlegrounds': {playstation:psProduct('UP5082-PPSA27363_00-PUBGPS5000000000'), xbox:xbox('pubg-battlegrounds/C0MN5DN8KR3F')},
   'apex-legends': {playstation:ps('apex-legends'), xbox:xbox('-/BV9ML45J2Q5V'), 'Switch 2':nintendo('apex-legends-switch-2')},
   'delta-force': {playstation:ps('delta-force'), xbox:xbox('delta-force/9NRMZXGKP4NM')},
@@ -45,11 +57,15 @@ const freeEditions = {
 
 export function freeGameStore(game, preferredPlatform = '') {
   if (game.status !== 'available' || game.priceRub !== 0) return null;
-  const platform = game.platforms.includes(preferredPlatform) ? preferredPlatform : game.platforms[0];
+  const platforms = game.platforms || [];
+  const platform = platforms.includes(preferredPlatform) ? preferredPlatform : platforms[0] || '';
   const targets = freeEditions[game.id] || {};
   const family = platform.startsWith('PS') ? 'playstation' : platform.startsWith('Xbox') ? 'xbox' : platform;
   const url = targets[platform] || targets[family];
-  if (!url) return {url:game.storeUrl, label:'Открыть в Steam'};
+  if (!url) {
+    const steam = ['PC','macOS','Linux'].includes(platform) && game.steamAppId && game.storeUrl;
+    return steam ? {url:game.storeUrl, label:'Открыть в Steam'} : null;
+  }
   if (url.startsWith('https://www.warframe.com/')) return {url,label:'Версия для Switch 2'};
   if (platform === 'macOS') return {url,label:'Установка на Mac'};
   const store = {playstation:'PlayStation Store', xbox:'Xbox Store', Switch:'Nintendo eShop', 'Switch 2':'Nintendo eShop'}[family];

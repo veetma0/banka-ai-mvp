@@ -17,7 +17,7 @@ async function readReport(file) {
   }
 }
 
-async function trial(name, suite, timeoutMs) {
+async function trial(name, suite, timeoutMs, models) {
   const reportFile = resolve(dataDir, name + '-report.json');
   let report = await readReport(reportFile);
   if (!report) {
@@ -36,6 +36,7 @@ async function trial(name, suite, timeoutMs) {
       budgetUsd: 0.05,
       timeoutMs,
       suite,
+      models,
     });
     const rows = raw.rows.map(
       ({
@@ -67,7 +68,7 @@ async function trial(name, suite, timeoutMs) {
           pass,
           latencyMs,
           httpStatus,
-          ...(suite === 'gemini-v4' && checks ? { checks } : {}),
+          ...(checks ? { checks } : {}),
         })),
       }),
     );
@@ -120,6 +121,11 @@ async function selectModel() {
 }
 try {
   await selectModel();
+  if (process.argv.includes('--verify-guides-v5') && process.env.COMETAPI_KEY) {
+    const { modelSettings } = await import('../model-config.mjs');
+    await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    await trial('model-trial-guides-v5', 'guides-v5', 45000, [modelSettings(process.env).model]);
+  }
 } catch {
   console.warn('[BANKA] Model trial unavailable; starting with the configured default.');
 }

@@ -1,5 +1,6 @@
 import { serveSiteAsset } from './assets.mjs';
 import { games } from '../catalog.mjs';
+import { collectionPreview } from '../collection-preview.mjs';
 import { answer } from '../engine.mjs';
 import { modelSettings } from '../model-config.mjs';
 import {
@@ -7,6 +8,8 @@ import {
   defaultProfile,
   ApiError,
   fail,
+  clientEvent,
+  replyEvents,
   chatInput,
   historyForModel,
   repeatedExchange,
@@ -18,7 +21,7 @@ import {
   appendExchange,
 } from '../shared.mjs';
 
-const gameIds = new Set(games.map((game) => game.id));
+const gamesById = new Map(games.map((game) => [game.id, game]));
 const sessionAge = 30 * 86400;
 const encoder = new TextEncoder();
 const epoch = () => Math.floor(Date.now() / 1000);
@@ -106,7 +109,7 @@ async function getSession(db, request, headers) {
       return current;
     }
   }
-  const session = { id: crypto.randomUUID(), demo: 0 };
+  const session = { id: crypto.randomUUID(), demo: 0, isNew: true };
   await statement(
     db,
     'INSERT INTO visitors(id,token,seen) VALUES(?,?,?)',
@@ -131,7 +134,7 @@ async function readSpace(db, session) {
     return space;
   }
   const profile = defaultProfile();
-  const favorites = session.demo ? demoGames.filter((id) => gameIds.has(id)) : [];
+  const favorites = session.demo ? demoGames.filter((id) => gamesById.has(id)) : [];
   await statement(
     db,
     'INSERT OR IGNORE INTO spaces(visitor,demo,profile,favorites) VALUES(?,?,?,?)',
@@ -230,7 +233,7 @@ function settlement(db, id, result, cfg) {
   return [statement(db, "UPDATE calls SET status='unconfirmed' WHERE id=?", id)];
 }
 function validateGame(id) {
-  if (!gameIds.has(id)) fail(400, 'Этой игры нет в каталоге.');
+  if (!gamesById.has(id)) fail(400, 'Этой игры нет в каталоге.');
 }
 async function body(request) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || ''))
@@ -311,12 +314,7 @@ async function chat(db, session, raw, ip, cfg) {
     });
     const reply = publicReply(result, booking.reason);
     const history = appendExchange(previous, message, reply, input);
-    const events = [];
-    if (reply.recommendations.length) events.push(event(db, session.id, 'recommendations'));
-    for (const rec of reply.recommendations)
-      if (gameIds.has(rec.id)) events.push(event(db, session.id, 'recommendation_impression', rec.id));
-    if (reply.type === 'guide') events.push(event(db, session.id, 'guide', input.gameId || ''));
-    if (reply.mode !== 'ai') events.push(event(db, session.id, 'catalog_answer'));
+    const events = replyEvents(reply, gamesById).map(([type, game]) => event(db, session.id, type, game));
     const [update] = await db.batch([
       statement(
         db,
@@ -362,7 +360,9 @@ async function api(request, env, pathname, headers, ctx) {
   await throttle(db, 'api/' + ip, 240);
   const session = await getSession(db, request, headers);
   if (pathname === '/api/bootstrap') {
-    await event(db, session.id, 'visit').run();
+    const visit = event(db, session.id, 'visit');
+    if (session.isNew) await db.batch([event(db, session.id, 'first_visit'), visit]);
+    else await visit.run();
     if (ctx?.waitUntil && Math.random() < 0.01) ctx.waitUntil(cleanup(db));
     return bootstrap(db, session, cfg);
   }
@@ -438,15 +438,8 @@ async function api(request, env, pathname, headers, ctx) {
     ]);
     return { favorites: JSON.parse(records[2].results[0].favorites) };
   }
-  const { gameId: id, type, amount } = input;
-  if (!['pay_click', 'game_open', 'pay_demo'].includes(type)) fail(400, 'Неизвестное событие.');
-  if (id) validateGame(id);
-  if (
-    amount !== undefined &&
-    (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 1000000)
-  )
-    fail(400, 'Проверьте сумму.');
-  await event(db, session.id, type, id || '').run();
+  const clientAction = clientEvent(input, validateGame);
+  await event(db, session.id, clientAction.type, clientAction.gameId).run();
   return { ok: true };
 }
 async function cleanup(db) {
@@ -470,6 +463,14 @@ export default {
     try {
       if (!pathname.startsWith('/api/') && pathname !== '/healthz') {
         if (!['GET', 'HEAD'].includes(request.method)) fail(405, 'Метод не поддерживается.');
+        if (pathname === '/picks' || pathname.startsWith('/picks/')) {
+          const shell = await serveSiteAsset(new Request(new URL('/index.html', request.url)), env);
+          if (!shell.ok) return shell;
+          const preview = collectionPreview(await shell.text(), pathname.slice('/picks/'.length), gamesById);
+          headers.set('Content-Type', 'text/html; charset=utf-8');
+          headers.set('Cache-Control', 'public, max-age=300');
+          return new Response(request.method === 'HEAD' ? null : preview.html, {status:preview.status, headers});
+        }
         // Filled at build time for runtimes without a static asset binding.
         return await serveSiteAsset(request, env);
       }

@@ -168,6 +168,11 @@ async function run() {
   for (const type of ['game_open','pay_demo','pay_click']) {
     assert.equal((await client('/api/events','POST',{type,gameId:'portal-2'})).ok,true);
   }
+  for (const type of ['welcome_view','welcome_start','welcome_dismiss','resume_view','resume_click','collection_share','collection_open']) {
+    assert.equal((await client('/api/events','POST',{type})).ok,true);
+  }
+  await client('/api/events','POST',{type:'collection_share',message:'черновик'},400);
+  await client('/api/events','POST',{type:'first_visit'},400);
   await client('/api/chat','DELETE');
   assert.deepEqual((await client('/api/bootstrap')).history,[]);
   pass('Платёжные события и очистка диалога');
@@ -180,6 +185,10 @@ async function run() {
       assert.equal(count('recommendations'),2);
       assert.equal(count('pay_demo'),1);
       assert.equal(count('pay_click'),1);
+      assert.equal(count('collection_open'),1);
+      assert.equal(count('collection_share'),1);
+      assert.equal(count('resume_click'),1);
+      assert.equal(count('first_visit'),2);
       assert.equal(metrics.prepare('SELECT COUNT(*) AS n FROM calls').get().n,0);
       const legacy = session(transport);
       await legacy('/api/profile','PATCH',{platform:'PC',hardware:'legacy migration test'});

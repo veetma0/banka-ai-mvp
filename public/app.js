@@ -9,12 +9,15 @@ import {
   invalidateDiscovery,
   trendOrder,
   matchesGameName,
+  nextDiscovery,
 } from './hub.js';
+import { bindReturnCard, createPanelVisits, homeReturnCard } from './retention.js';
 import { offerMarkup } from './offers.js';
-import { freeGameStore, gameWallets, paymentNote, preferredWallet, walletUrl } from './wallets.js';
+import { gameWallets, paymentNote, purchaseOptions, walletUrl } from './wallets.js';
 import { ic } from './icons.js';
-import { bindPromptForm, fitMessageField, renderChat } from './chat.js';
+import { bindPromptForm, chatRequestId, fitMessageField, receivedChatHistory, renderChat } from './chat.js';
 import { avatarMarkup, showProfile } from './profile.js';
+import { collectionEntry, collectionGames, collectionMarkup, collectionUrl, shareLink } from './collections.js';
 
 const $ = (selector) => document.querySelector(selector);
 const root = $('#content');
@@ -43,6 +46,8 @@ let view = 'home',
   formBusy = false;
 const filters = { search: '', genre: '', platform: '', sort: '' };
 const dirtyFavorites = new Set();
+let sharedGames = [];
+const openedCollections = new Set();
 const chatDrafts = new Map();
 const draftOwner = () => state.user?.isDemo ? 'demo' : 'guest';
 const getGame = (id) => state.games.find((g) => g.id === id);
@@ -78,7 +83,7 @@ const api = async (path, method = 'GET', payload, keepalive = false) => {
   }
   if (!response.ok)
     throw new Error(
-      typeof data.error === 'string' ? data.error : 'Не удалось выполнить действие. Попробуй ещё раз.',
+      typeof data?.error === 'string' ? data.error : 'Не удалось выполнить действие. Попробуй ещё раз.',
     );
   return data;
 };
@@ -97,7 +102,7 @@ function profileButton() {
     `<span class="avatar">${avatarMarkup(state.profile, esc)}</span><span class="profile-label">${state.user?.isDemo ? 'admin' : 'Профиль'}</span>${ic('chevron', 13)}`;
 }
 function drawNav() {
-  const pageName = { home:'Игровой помощник', catalog:'Каталог игр', favorites:'Избранное', chat:'Игровой напарник', discovery:'Открытия дня', offers:'Витрина скидок' }[view];
+  const pageName = { home:'Игровой помощник', catalog:'Каталог игр', favorites:'Избранное', chat:'Игровой напарник', discovery:'Открытия дня', offers:'Витрина скидок', collection:'Подборка игр' }[view];
   if (pageName) document.title = pageName + ' · BANKA AI';
   $('#nav').innerHTML = links
     .map(
@@ -140,9 +145,19 @@ function card(g, ranked = false) {
 const grid = (games) => `<div class="card-grid">${games.map((game) => card(game)).join('')}</div>`;
 const empty = (icon, title, sub, action = '') =>
   `<div class="empty">${ic(icon, 30)}<h2>${esc(title)}</h2><p>${esc(sub)}</p>${action}</div>`;
+const panelVisits = createPanelVisits();
 function home() {
-  root.innerHTML = homeMarkup(state, esc, card);
+  const returnCard = pending ? null : homeReturnCard(state, panelVisits, () => nextDiscovery(state));
+  root.innerHTML = homeMarkup(state, esc, card, returnCard);
   bindPromptForm(root.querySelector('form[data-prompt="hub"]'));
+  bindReturnCard({
+    root, card:returnCard, demo:state.user.isDemo, visits:panelVisits, track,
+    openProfile:() => {
+      $('#profile-button').focus({ preventScroll:true });
+      profilePanel();
+    },
+    openPlaying:id => showWorkbench('guide', id),
+  });
 }
 const opts = (values, selected, all) =>
   `<option value="">${esc(all)}</option>` +
@@ -200,12 +215,14 @@ function drawResults(fav = false) {
   $('.library-total').textContent = gameCount(games.length);
   const tally = $('.filter-tally');
   if (tally) tally.textContent = filterSections.filter(([name]) => filters[name]).length || '';
+  const editorial = games.filter((g) => g.editorialPick && !g.trend);
   $('#results').innerHTML = games.length
     ? fav || hasFilters
       ? grid(games)
       : grid(games.filter((g) => g.trend).sort(trendOrder)) +
+        (editorial.length ? '<h2 class="archive-title">Выбор редакции</h2>' + grid(editorial) : '') +
         '<h2 class="archive-title">Архив прохождений</h2>' +
-        grid(games.filter((g) => !g.trend))
+        grid(games.filter((g) => !g.trend && !g.editorialPick))
     : fav
       ? empty(
           'bookmark',
@@ -251,7 +268,7 @@ function systemSpecs(req) {
     <dl class="rig-specs">${specs.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
   </section>`;
 }
-function gamePage(id) {
+function gamePage(id, platformHint) {
   const g = getGame(id);
   if (!g) {
     toast('Игра не найдена');
@@ -265,10 +282,7 @@ function gamePage(id) {
   const saved = state.favorites.includes(id);
   const gameId = esc(id);
   const count = g.players.min === g.players.max ? g.players.max : g.players.min + '–' + g.players.max;
-  const wallets = gameWallets(g);
-  const ownedOnly = g.ownedOnlyPlatforms?.includes(state.profile.platform);
-  const wallet = ownedOnly ? null : preferredWallet(wallets, state.profile.platform);
-  const freeStore = freeGameStore(g, state.profile.platform);
+  const {platform, wallets, ownedOnly, wallet, freeStore} = purchaseOptions(g, platformHint ?? state.profile.platform);
   const upcoming = g.status === 'upcoming';
   const release = g.releaseDate ? new Intl.DateTimeFormat('ru', {day:'numeric', month:'long', year:'numeric', timeZone:'UTC'}).format(new Date(g.releaseDate + 'T12:00:00Z')) : g.releaseYear;
   openDialog(`
@@ -284,7 +298,7 @@ function gamePage(id) {
             ${wallet ? `<a class="primary wallet-primary" data-handoff="${gameId}" href="${esc(walletUrl(wallet,id))}" target="_blank" rel="noreferrer">${ic('wallet',18)}<span>${wallet.action}</span></a>
               ${wallets.length > 1 ? `<select class="wallet-choice" data-wallet-for="${gameId}" aria-label="Магазин для пополнения">${wallets.map(w=>`<option value="${w.id}" ${w.id === wallet.id ? 'selected' : ''}>${w.name}</option>`).join('')}</select>` : ''}`
               : upcoming ? `<button class="primary" data-save="${gameId}" aria-pressed="${saved}">${ic(saved?'check':'bookmark',17)} ${saved ? 'В избранном' : 'Добавить в избранное'}</button>`
-                : `<a class="primary" href="${safeUrl(ownedOnly ? g.platformSourceUrl : freeStore?.url || g.storeUrl || g.sourceUrl)}" target="_blank" rel="noreferrer">${ic('game',17)} ${esc(ownedOnly ? 'Версия для ' + state.profile.platform : freeStore?.label || 'Открыть в магазине')}</a>`}
+                : `<a class="primary" href="${safeUrl(ownedOnly ? g.platformSourceUrl : freeStore?.url || g.sourceUrl || g.storeUrl)}" target="_blank" rel="noreferrer">${ic('game',17)} ${esc(ownedOnly ? 'Версия для ' + platform : freeStore?.label || 'Проверить у издателя')}</a>`}
           </div>
           ${wallet ? `<small class="wallet-note" data-wallet-note>${esc(paymentNote(g,wallet))}</small>` : freeStore ? '<small class="wallet-note">Условия доступа зависят от региона аккаунта.</small>' : ''}
         </div>
@@ -326,9 +340,10 @@ function redraw() {
   drawNav();
   if (view === 'home') home();
   else if (view === 'chat') chatPage();
+  else if (view === 'collection') root.innerHTML = collectionMarkup(sharedGames, card);
   else if (view === 'discovery') root.innerHTML = discoveryMarkup(state, esc);
   else if (view === 'offers') {
-    root.innerHTML = `<a class="back" href="#home">${ic('back', 15)} Главная</a><div class="page-head library-head"><div><h1>Витрина скидок</h1><p>Демонстрационные предложения. Актуальная цена зависит от региона Steam.</p></div></div>${grid(state.games.filter((g) => g.trend && g.priceRub > 0).sort(trendOrder))}`;
+    root.innerHTML = `<a class="back" href="#home">${ic('back', 15)} Главная</a><div class="page-head library-head"><div><h1>Витрина скидок</h1><p>Демонстрационные предложения. Актуальная цена зависит от региона магазина.</p></div></div>${grid(state.games.filter((g) => g.status === 'available' && g.priceRub > 0).sort(trendOrder))}`;
   } else listPage(view === 'favorites');
 }
 function go(id) {
@@ -353,14 +368,25 @@ function route() {
       redraw();
     }
     if (!detailId) lastPageScroll = window.scrollY || 0;
-    gamePage(dest.slice(5));
+    const [id, query] = dest.slice(5).split('?');
+    gamePage(id, new URLSearchParams(query).get('platform'));
     return;
   }
   const hadDetail = Boolean(detailId);
   const previousView = view;
   detailId = null;
   if (modal.open) closeModal();
-  view = ['home', 'catalog', 'favorites', 'chat', 'discovery', 'offers'].includes(dest) ? dest : 'home';
+  if (dest.startsWith('picks/')) {
+    view = 'collection';
+    sharedGames = collectionGames(dest.slice(6), getGame);
+    const key = sharedGames.map(game => game.id).join(',');
+    if (key && !openedCollections.has(key)) {
+      openedCollections.add(key);
+      track('collection_open');
+    }
+  } else {
+    view = ['home', 'catalog', 'favorites', 'chat', 'discovery', 'offers'].includes(dest) ? dest : 'home';
+  }
   redraw();
   window.scrollTo(0, hadDetail ? lastPageScroll : 0);
   if (hadDetail && previousView === view) restoreGameFocus();
@@ -383,13 +409,14 @@ function setRoute(id, replace = false) {
 }
 function leaveGame() {
   if (!detailId) return;
-  if (location.protocol === 'file:' && location.hash !== '#' + view) {
+  const returnRoute = view === 'collection' ? 'picks/' + sharedGames.map(g => g.id).join(',') : view;
+  if (location.protocol === 'file:' && location.hash !== '#' + returnRoute) {
     // The standalone demo navigates via hashchange, which restores the opener.
-    setRoute(view, true);
+    setRoute(returnRoute, true);
     return;
   }
   detailId = null;
-  setRoute(view, true);
+  setRoute(returnRoute, true);
   redraw();
   window.scrollTo(0, lastPageScroll);
   restoreGameFocus();
@@ -427,7 +454,7 @@ async function submitChat(query, extra = {}) {
     return;
   }
   if (chatDrafts.get(draftOwner())?.trim() === message) chatDrafts.delete(draftOwner());
-  pending = { message, requestId: globalThis.crypto?.randomUUID?.(), ...extra };
+  pending = { ...extra, message, requestId: extra.requestId || chatRequestId() };
   const request = pending;
   chatError = '';
   failedRequest = null;
@@ -441,7 +468,7 @@ async function submitChat(query, extra = {}) {
   chatScroll();
   try {
     const data = await api('chat', 'POST', request);
-    state.history = data.history;
+    state.history = receivedChatHistory(data);
   } catch (error) {
     chatError = error.message;
     failedRequest = request;
@@ -473,13 +500,14 @@ function profilePanel() {
     closeModal,
     refreshAvatar: profileButton,
     refresh: () => {
-      if (wasDemo !== state.user.isDemo) resetHub();
-      else if (preferenceSignature(state.profile) !== prevProfile) {
+      if (wasDemo !== state.user.isDemo) {
+        resetHub();
+        chatError = '';
+        failedRequest = null;
+      } else if (preferenceSignature(state.profile) !== prevProfile) {
         invalidateDiscovery(state);
         hubState.game = '';
       }
-      chatError = '';
-      failedRequest = null;
       redraw();
     },
     toast,
@@ -498,8 +526,13 @@ async function toggleSave(id) {
     const data = await api('favorites', 'PUT', { gameId: id, saved });
     state.favorites = data.favorites;
     drawNav();
-    if (detailId === id && modal.open) gamePage(id);
+    if (detailId === id && modal.open) route();
     else if (view === 'catalog' || view === 'favorites') drawResults(view === 'favorites');
+    else if (view === 'collection') {
+      const restore = document.activeElement?.dataset.save === id;
+      redraw();
+      if (restore) root.querySelector(`[data-save="${id}"]`)?.focus({preventScroll:true});
+    }
     else if (['home', 'offers', 'chat'].includes(view)) redraw();
     toast(saved ? 'Игра в избранном' : 'Игра удалена из избранного');
     return true;
@@ -521,7 +554,9 @@ async function clearChat() {
   formBusy = true;
   try {
     const data = await api('chat', 'DELETE');
+    if (!Array.isArray(data?.history) || data.history.length) throw new Error('Сервер не подтвердил очистку диалога. Попробуй ещё раз.');
     chatDrafts.delete(draftOwner());
+    Object.assign(hubState, {game: '', pick: '', guide: ''});
     state.history = data.history;
     chatError = '';
     failedRequest = null;
@@ -568,6 +603,10 @@ async function pinGame(id) {
 document.addEventListener('click', (event) => {
   const t = event.target.closest('button,a');
   if (!t) return;
+  if (t.dataset.sharePicks) {
+    void shareCollection(t);
+    return;
+  }
   if (t.matches('a[href^="#game/"]') && root.contains(t) && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
     const href = t.getAttribute('href');
     const matches = Array.from(root.querySelectorAll('a[href]')).filter(a => a.getAttribute('href') === href);
@@ -679,6 +718,27 @@ document.addEventListener('click', (event) => {
       break;
   }
 });
+async function shareCollection(button) {
+  const url = collectionUrl(collectionGames(button.dataset.sharePicks, getGame));
+  if (!url || button.hasAttribute('aria-busy')) return;
+  button.setAttribute('aria-busy', 'true');
+  const result = await shareLink(url, navigator);
+  button.removeAttribute('aria-busy');
+  if (result === 'cancelled') return;
+  if (result === 'manual') {
+    if (!button.isConnected) return;
+    openDialog(`<div class="modal-pad share-dialog"><h2 class="modal-title">Ссылка на подборку</h2>
+      <label for="collection-link">Скопируй адрес и отправь другу</label>
+      <input id="collection-link" type="url" readonly value="${esc(url)}">
+      <p>Друг увидит только игры из этой подборки.</p></div>`, 'Ссылка на подборку');
+    const field = $('#collection-link');
+    field.focus();
+    field.select();
+    return;
+  }
+  track('collection_share');
+  if (result === 'copied') toast('Ссылка на подборку скопирована');
+}
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.id === 'search') {
@@ -713,6 +773,10 @@ document.addEventListener('submit', (e) => {
 async function boot() {
   try {
     Object.assign(state, await api('bootstrap'), { ready: true });
+    if (location.protocol !== 'file:') {
+      const entry = collectionEntry(location.pathname, getGame);
+      if (entry !== null) history.replaceState(null, '', entry);
+    }
     route();
   } catch {
     root.innerHTML = empty(

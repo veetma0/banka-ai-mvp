@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { answer } from '../engine.mjs';
 import { games } from '../catalog.mjs';
+import { guideCases } from './guide-cases.mjs';
 
 import { MODEL_PRICES } from '../model-config.mjs';
 
@@ -219,6 +220,7 @@ const geminiV4 = [
 const suites = {
   original: { cases: originalCases, models: defaults },
   'gemini-v4': { cases: geminiV4, models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] },
+  'guides-v5': { cases: guideCases(games), models: ['gemini-3.5-flash-lite'] },
 };
 
 const rounded = (n) => Number(n.toFixed(7));
@@ -413,7 +415,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       ?.slice(9)
       .split(',');
     try {
-      const report = await runBenchmark({ apiKey: process.env.COMETAPI_KEY, models: selection });
+      const suite = args.find(a => a.startsWith('--suite='))?.slice(8) || 'original';
+      const report = await runBenchmark({ apiKey: process.env.COMETAPI_KEY, models: selection, suite });
       console.log(JSON.stringify(report, null, 2));
       if (!report.selected) process.exitCode = 2;
     } catch (e) {

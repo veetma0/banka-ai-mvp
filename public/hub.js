@@ -1,5 +1,6 @@
 import { ic } from './icons.js';
 import { offerMarkup } from './offers.js';
+import { returnCardMarkup } from './retention.js';
 
 const hints = [
   ['users', 'Вдвоём', 'Во что поиграть с другом на выходных?'],
@@ -39,7 +40,7 @@ function currentGuideGame(state) {
   const id = last && Object.hasOwn(last, 'activeGameId') ? last.activeGameId : state.profile.playing;
   return state.games.find((g) => g.id === id);
 }
-function assistant(state, esc) {
+function assistant(state, esc, returnCard) {
   const guide = hubState.mode === 'guide';
   const game = currentGuideGame(state);
   const studyPrompts = game?.guides?.length
@@ -63,7 +64,7 @@ function assistant(state, esc) {
         <div class="station-modes" role="group" aria-label="Задача помощника">${modes.map(([key, icon, title]) =>
           `<button type="button" data-hub-mode="${key}" aria-pressed="${hubState.mode === key}">${ic(icon,17)}${title}</button>`
         ).join('')}</div>
-        ${state.history.length ? `<a href="#chat" class="station-history">${ic('history',15)}Мой диалог</a>` : ''}
+        ${state.history.length && returnCard?.href !== '#chat' ? `<a href="#chat" class="station-history">${ic('history',15)}Мой диалог</a>` : ''}
       </div>
       <form class="station-form" data-prompt="hub">
         <label class="station-hidden" for="hub-question">${guide ? 'На каком моменте нужна помощь?' : 'Во что хочется сыграть?'}</label>
@@ -116,7 +117,8 @@ function offerShelf(state, esc) {
   if (!spotlight.length) return '';
   return `<section class="offer-shelf"><div class="section-head"><h2 class="section-title">С демоскидкой</h2><a class="text-link" href="#offers">Все предложения ${ic('arrow', 15)}</a></div><div class="offer-pair">${spotlight.map((g) => `<article><a class="spotlight-art" href="#game/${esc(g.id)}" aria-label="Открыть ${esc(g.title)}"><img src="${esc(g.image)}" alt="" loading="lazy"></a><div class="spotlight-copy"><h3><a href="#game/${esc(g.id)}">${esc(g.title)}</a></h3>${offerMarkup(g)}<button class="text-link" data-similar="${esc(g.id)}">${ic('layers', 14)} Найти похожие</button></div></article>`).join('')}</div></section>`;
 }
-function actionTiles(playing, esc) {
+function actionTiles(playing, esc, returnKind) {
+  const catalogTile = { href:'#catalog', title:'Каталог игр', caption:'Поиск по жанру и платформе' };
   const tiles = [
     {
       href: '#discovery',
@@ -124,12 +126,14 @@ function actionTiles(playing, esc) {
       title: 'Открытия дня',
       caption: 'Пять игр на твой вкус',
       image: '/assets/action-discover.webp',
+      ...(returnKind === 'discovery' ? catalogTile : {}),
     },
     {
       tone: 'play',
       title: 'Моё прохождение',
       caption: playing?.title || 'Помощь на твоём этапе',
       image: '/assets/action-play.webp',
+      ...(returnKind === 'guide' || returnKind === 'playing' ? catalogTile : {}),
     },
     {
       href: '#offers',
@@ -147,11 +151,12 @@ function actionTiles(playing, esc) {
     })
     .join('')}</section>`;
 }
-export function homeMarkup(state, esc, card) {
+export function homeMarkup(state, esc, card, returnCard = null) {
   const playing = currentGuideGame(state);
   return (
-    assistant(state, esc) +
-    actionTiles(playing, esc) +
+    assistant(state, esc, returnCard) +
+    returnCardMarkup(returnCard, esc) +
+    actionTiles(playing, esc, returnCard?.kind) +
     `<section class="editorial"><div class="section-head"><div class="head-copy"><h2 class="section-title">В тренде у игроков</h2></div><a class="text-link" href="#catalog">Каталог ${ic('arrow', 16)}</a></div><div id="trend-shelf">${shelfContents(state, card)}</div><div class="chart-foot">Выбор редакции · ${chartLink}</div></section>` +
     offerShelf(state, esc)
   );
@@ -186,8 +191,9 @@ function dailyQueue(state) {
     return current;
   const p = state.profile,
     skip = new Set([...(p.played || []), ...state.favorites, p.playing]);
-  const candidates = ranked(state).filter(
+  const candidates = state.games.filter(
     (g) =>
+      (g.trend || g.editorialPick) &&
       !skip.has(g.id) &&
       g.status === 'available' &&
       (!p.platform || g.platforms.includes(p.platform)) &&
@@ -200,6 +206,11 @@ function dailyQueue(state) {
   const q = { key, ids: candidates.slice(0, 5).map((g) => g.id), index: 0 };
   persist(q);
   return q;
+}
+export function nextDiscovery(state) {
+  const q = dailyQueue(state);
+  const game = state.games.find(g => g.id === q.ids[q.index]);
+  return game ? { game, position:q.index + 1, total:q.ids.length } : null;
 }
 export function invalidateDiscovery(state) {
   const key = queueKey(state);

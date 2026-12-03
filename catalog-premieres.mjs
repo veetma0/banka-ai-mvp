@@ -94,7 +94,7 @@ export const premieres = [
   bestSeller({
     id: 'ea-sports-fc-27', title: 'EA SPORTS FC 27', steamAppId: 4080220,
     aliases: ['FC27', 'FC 27', 'ФИФА 27', 'ФК 27', 'ЕА Спортс ФК 27'],
-    genres: ['Спорт', 'Симулятор'], tags: ['футбол', 'командная игра', 'управление клубом', 'соревновательная', 'локальный мультиплеер', 'кооператив'],
+    genres: ['Спорт', 'Симулятор'], tags: ['футбол', 'командный спорт', 'передачи и удары по воротам', 'командная игра', 'управление клубом', 'соревновательная', 'локальный мультиплеер', 'кооператив'],
     summary: 'Управляй командой на поле, веди карьеру или развивай своего футболиста вместе с клубом. The Grounds объединяет клубный футбол, Rush и турниры.',
     platforms: ['PC', 'PS4', 'PS5', 'Xbox One', 'Xbox Series', 'Switch', 'Switch 2'], platformSourceUrl: 'https://www.nintendo.com/us/store/products/ea-sports-fc-27-switch/',
     releaseYear: 2026, releaseDate: '2026-09-25', releaseSourceUrl: 'https://www.playstation.com/de-de/support/games/ea-sports-fc-support/',

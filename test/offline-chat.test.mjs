@@ -33,4 +33,9 @@ test('portable chat migrates both profiles and repeats a request without a secon
   assert.deepEqual(await (await ask(input)).json(),first);
   assert.equal((await ask({...input,message:'Другой запрос'})).status,409);
   assert.equal(JSON.parse(saved).counts.request,1);
+  const action = data => fetch('/api/events',{method:'POST',body:JSON.stringify(data)});
+  assert.equal((await action({type:'collection_share'})).status,200);
+  assert.equal((await action({type:'resume_click'})).status,200);
+  assert.equal((await action({type:'collection_share',url:'https://demo.test/'})).status,400);
+  assert.equal(JSON.parse(saved).counts.collection_share,1);
 });
