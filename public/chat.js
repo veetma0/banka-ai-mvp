@@ -41,6 +41,19 @@ function guideExamplesMarkup(getGame, esc, ic) {
     <div class="guide-example-grid">${tiles.join('')}</div></details>` : '';
 }
 
+// Ratings live for the page session only; the server receives a counted event, never the text.
+const ratedReplies = new Map();
+export function rateReply(key, value) { ratedReplies.set(key, value); }
+export function replyKey(reply) {
+  const text = String(reply?.text || '');
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
+  return (reply?.activeGameId || '') + ':' + (h >>> 0).toString(36);
+}
+const modeLabel = reply => reply.mode === 'ai' ? ['ai', 'AI-ответ'] :
+  reply.type === 'guide' ? ['catalog', 'Проверенный гайд'] :
+  reply.type === 'recommendations' ? ['catalog', 'Подбор по каталогу'] : ['catalog', 'Напарник'];
+
 export function fitMessageField(field) {
   if (field?.tagName !== 'TEXTAREA') return;
   field.style.height = 'auto';
@@ -84,6 +97,7 @@ export function bindPromptForm(form) {
 export function renderChat({root, state, pending, chatError, failedRequest, draft = '', ic, esc, form, getGame, source}) {
   const history = state.history || [];
   const previous = history.findLast(turn => turn.role === 'assistant')?.reply;
+  const lastAssistant = history.findLastIndex(turn => turn.role === 'assistant');
   const needsGame = previous?.awaitingGame === true;
   const similar = previous?.type === 'recommendations';
   const visibleId = similar ? previous.referenceGameId : previous?.activeGameId;
@@ -110,7 +124,7 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
   function mine(text) {
     return `<article class="companion-mine" aria-label="Твой запрос"><p>${esc(text)}</p></article>`;
   }
-  function recommendation(rec, requestedPlatform) {
+  function recommendation(rec, requestedPlatform, index = 0) {
     const game = getGame(rec.id);
     if (!game) return '';
     const id = esc(game.id);
@@ -123,30 +137,61 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
       <div class="companion-cover"><a href="${details}" aria-label="Подробнее об игре ${esc(game.title)}">${poster(game,esc)}</a>
       <button type="button" class="save ${saved ? 'saved' : ''}" aria-label="${saved ? 'Убрать из избранного' : 'В избранное'}: ${esc(game.title)}" aria-pressed="${saved}" data-save="${id}">${ic('bookmark',16)}</button></div>
       <div class="companion-game-body"><div class="companion-genre">${esc((game.genres || []).slice(0,2).join(' · '))}</div>
-      <h3><a href="${details}">${esc(game.title)}</a></h3>${rec.reason ? `<p>${esc(rec.reason)}</p>` : ''}
+      <h3><a href="${details}">${esc(game.title)}</a></h3>${rec.reason ? `<div class="companion-why"><span>${ic('sparkles',13)} ${index === 0 ? 'Лучшее совпадение' : 'Почему подойдёт'}</span><p>${esc(rec.reason)}</p></div>` : ''}
       ${offerMarkup(game,{compact:true})}
-      <div class="companion-game-actions">${store}<a class="companion-detail" href="${details}">Об игре ${ic('right',13)}</a>${game.guides?.length ? `<button type="button" class="companion-guide" data-open-guide="${id}" ${lock}>${ic('book',14)} Гайд</button>` : ''}</div>
+      <div class="companion-game-actions">${store}<div class="companion-game-links"><a class="companion-detail" href="${details}">Об игре ${ic('right',13)}</a>${game.guides?.length ? `<button type="button" class="companion-guide" data-open-guide="${id}" ${lock} aria-label="Гайд по ${esc(game.title)}">${ic('book',14)} Гайд</button>` : ''}</div></div>
       </div></article>`;
   }
   function guideText(text, reply) {
     // The engine emits this marker only when the editor's guide has a verified step sequence.
     const step = reply.type === 'guide' && text.match(/^(.*?)\nШаг (\d{1,2}) из (\d{1,2})\.\s*([\s\S]+)$/u);
     if (!step || Number(step[2]) < 1 || Number(step[2]) > Number(step[3])) return `<p class="companion-answer-text">${esc(text)}</p>`;
-    return `<div class="companion-step"><div><strong>${esc(step[1])}</strong><span>Шаг ${step[2]} из ${step[3]}</span></div><progress value="${step[2]}" max="${step[3]}" aria-label="Показанный шаг гайда"></progress><p class="companion-answer-text">${esc(step[4])}</p></div>`;
+    const dots = Array.from({length:Number(step[3])}, (_, i) => `<i class="${i < Number(step[2]) ? 'done' : ''}${i === Number(step[2]) - 1 ? ' now' : ''}"></i>`).join('');
+    return `<div class="companion-step"><div><strong>${esc(step[1])}</strong><span>Шаг ${step[2]} из ${step[3]}</span></div><progress value="${step[2]}" max="${step[3]}" aria-label="Показанный шаг гайда"></progress><div class="companion-step-dots" aria-hidden="true">${dots}</div><p class="companion-answer-text">${esc(step[4])}</p></div>`;
   }
-  function turn(message) {
+  function inlineSources(reply) {
+    if (reply.type !== 'guide') return '';
+    const list = (Array.isArray(reply.sources) ? reply.sources : []).filter(item => {
+      try { return typeof item?.title === 'string' && new URL(item.url).protocol === 'https:'; } catch { return false; }
+    }).slice(0, 2);
+    if (!list.length) return '';
+    return `<div class="companion-sources" aria-label="Источники ответа"><span>${ic('book',13)} Источник</span>${list.map(item =>
+      `<a href="${esc(item.url)}" target="_blank" rel="noreferrer">${esc(item.title)} ${ic('external',11)}</a>`).join('')}</div>`;
+  }
+  function feedback(reply) {
+    const key = replyKey(reply);
+    const rated = ratedReplies.get(key);
+    const game = reply.activeGameId ? `data-feedback-game="${esc(reply.activeGameId)}"` : '';
+    if (rated === 'up') return `<div class="companion-feedback is-rated" role="status">${ic('check',14)} Спасибо за оценку! Она помогает улучшать ответы напарника.</div>`;
+    if (rated === 'down') return `<div class="companion-feedback is-rated" role="status">${ic('info',14)} Понял. Уточни запрос — так ответ будет точнее:
+      <button type="button" class="companion-mini" data-suggest="${reply.type === 'guide' ? 'Давай по шагам' : 'Другие варианты'}" ${lock}>${reply.type === 'guide' ? 'Разобрать по шагам' : 'Показать другие'}</button></div>`;
+    return `<div class="companion-feedback"><span>Ответ помог?</span>
+      <button type="button" data-feedback="up" data-feedback-key="${esc(key)}" ${game} aria-label="Ответ помог">${ic('thumbUp',15)}</button>
+      <button type="button" data-feedback="down" data-feedback-key="${esc(key)}" ${game} aria-label="Ответ не помог">${ic('thumbDown',15)}</button></div>`;
+  }
+  function turn(message, index) {
     if (message.role === 'user') return mine(message.text);
     const reply = message.reply || {};
+    const latest = index === lastAssistant && !pending;
     const suggested = Array.isArray(reply.recommendations) ? reply.recommendations : [];
     const knownRecs = suggested.filter(rec => rec && getGame(rec.id));
-    const recs = knownRecs.map(rec => recommendation(rec, reply.platform ?? state.profile?.platform)).join('');
-    const share = recs && knownRecs.length <= 3 ? `<button type="button" class="companion-share" data-share-picks="${esc(knownRecs.map(rec => rec.id).join(','))}">${ic('share',16)} Поделиться подборкой</button>` : '';
+    const recs = knownRecs.map((rec, i) => recommendation(rec, reply.platform ?? state.profile?.platform, i)).join('');
+    const share = recs && knownRecs.length <= 3 ? `<button type="button" class="companion-share" data-share-picks="${esc(knownRecs.map(rec => rec.id).join(','))}">${ic('share',16)} <span>Поделиться подборкой</span></button>` : '';
     const missing = reply.progress?.unverified || reply.type === 'clarification' || (reply.type === 'recommendations' && !recs);
-    return `<article class="companion-response ${missing ? 'companion-clarify' : ''}" aria-label="Ответ BANKA AI">
-      <div class="companion-byline">${mark}<strong>BANKA AI</strong>${share}</div>
-      ${guideText(String(reply.text || message.text || ''),reply)}
+    const [modeKind, modeText] = modeLabel(reply);
+    const nudge = latest && recs && !(state.favorites || []).length
+      ? `<p class="companion-nudge">${ic('bookmark',14)} Сохрани понравившуюся игру — она появится на главной, а напарник учтёт её в следующих подборках.</p>` : '';
+    return `<article class="companion-response ${missing ? 'companion-clarify' : ''}${latest ? ' is-latest' : ''}" aria-label="Ответ BANKA AI">
+      <div class="companion-byline"><span class="companion-avatar">${mark}</span><strong>BANKA AI</strong><span class="companion-mode is-${modeKind}">${esc(modeText)}</span>${share}</div>
+      <div class="companion-bubble">
+        ${missing && reply.type !== 'recommendations' ? `<span class="companion-flag">${ic('info',13)} Нужны детали</span>` : ''}
+        ${guideText(String(reply.text || message.text || ''),reply)}
+        ${inlineSources(reply)}
+      </div>
       ${recs ? `<div class="companion-games" aria-label="Подходящие игры">${recs}</div>` : ''}
       ${suggested.length > knownRecs.length ? '<p class="companion-answer-text">В подборке есть игры, для которых не загрузились карточки. <button class="text-link" type="button" data-action="reload">Обновить каталог</button></p>' : ''}
+      ${nudge}
+      ${latest && !missing ? feedback(reply) : ''}
     </article>`;
   }
   const starter = `<div class="companion-welcome"><div>
@@ -171,7 +216,7 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
   });
   const about = !pending && !chatError && materials.length > 0;
   const fallback = !pending && !chatError && previous?.mode === 'catalog' && fallbackCopy[previous.fallbackReason];
-  const waiting = pending ? `${mine(pending.message)}<article class="companion-response companion-wait" role="status">${mark}<span>${pending.mode === 'guide' ? 'Сверяю гайд' : 'Готовлю ответ'}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></article>` : '';
+  const waiting = pending ? `${mine(pending.message)}<article class="companion-response companion-wait" role="status"><span class="companion-avatar is-thinking">${mark}</span><div class="companion-wait-copy"><span>${pending.mode === 'guide' ? 'Сверяю гайд с источниками' : 'Подбираю игры под твои условия'}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span><div class="companion-skeleton" aria-hidden="true"><b></b><b></b><b></b></div></div></article>` : '';
   const error = chatError ? `<div class="error-box" role="alert">${esc(chatError)}${failedRequest ? '<div class="retry-area"><button type="button" class="secondary" data-action="retry-chat">Повторить запрос</button></div>' : ''}</div>` : '';
 
   root.innerHTML = `<section class="chat-shell companion${hasConversation ? ' has-history' : ''}">
@@ -182,7 +227,7 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
         <button type="button" class="secondary" data-action="clear-chat" aria-label="Новый диалог" ${lock}>${ic('chat',16)}<span>Новый диалог</span></button>
       </div>` : ''}</header>
     ${fallback ? `<p class="companion-status" role="status">${esc(fallback)}</p>` : ''}
-    <div class="messages companion-thread" data-owner="${account}" role="log" aria-label="История диалога" ${hasConversation ? 'tabindex="0"' : ''} aria-live="polite">${hasConversation ? '' : starter}${history.map(turn).join('')}${waiting}${!pending && chatError && failedRequest ? mine(failedRequest.message) : ''}${error}</div>
+    <div class="messages companion-thread" data-owner="${account}" role="log" aria-label="История диалога" ${hasConversation ? 'tabindex="0"' : ''} aria-live="polite">${hasConversation ? '' : starter}${history.map((item, i) => turn(item, i)).join('')}${waiting}${!pending && chatError && failedRequest ? mine(failedRequest.message) : ''}${error}</div>
     ${!pending && !chatError && prompts.length ? `<div class="companion-follow" role="group" aria-label="Продолжить диалог">${prompts.slice(0,4).map(s => suggestion(s,previousGame)).join('')}</div>` : ''}
     <div class="chat-composer companion-composer">${form('chat', similar ? 'Уточни подборку или задай новый вопрос…' : active ? 'Продолжи про ' + active.title + ' или задай новый вопрос…' : 'Твоё сообщение…', draft)}</div>
     ${about ? `<dialog class="companion-info" id="companion-answer-info" aria-labelledby="companion-info-title">

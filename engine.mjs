@@ -151,6 +151,7 @@ function approximateTitle(slot, games) {
   );
   return candidates.length === 1 ? candidates[0] : null;
 }
+const TITLE_TAIL_OK = new Set(['pc','ps4','ps5','xbox','switch','steam','dlc','online','coop','co','op','mod','mods','patch','build','fps','boss','pvp','pve','ranked','solo','duo','squad','mobile','android','ios','mac','linux','deck','gamepass','vs','and','or','the','on','in','for']);
 function mentionHits(text, games) {
   const padded = ` ${fold(text)} `,
     hits = [];
@@ -169,6 +170,9 @@ function mentionHits(text, games) {
           /^ (?:отдачи|точек|ресурсов|урона|карты|врагов)(?: |$)/.test(padded.slice(end))
         )
           continue;
+        // "Hollow Knight Silksong" names another game: a Latin word glued to a Latin title continues that title.
+        const tail = padded.slice(end).match(/^([a-z][a-z0-9']*)(?: |$)/)?.[1];
+        if (tail && /[a-z]$/.test(alias) && !TITLE_TAIL_OK.has(tail)) continue;
         hits.push({ game, start, end, alias });
       }
     }
@@ -1069,6 +1073,12 @@ function scoreGame(game, c, affinity, ranked) {
     )
       score -= 1;
   }
+  if ([...c.genres, ...c.interests].some((i) => /сюжет/.test(i)) && !(c.players > 1)) {
+    // A story request means a narrative-first game; a PvP shooter with a side campaign ranks below one.
+    const tags = facets(game);
+    if (tags.includes('PvP') || tags.includes('pvp')) score -= 4;
+    if (arr(game.genres).some((g) => /Приключени|Ролев|RPG|Детектив|Хоррор/i.test(g))) score += 1.5;
+  }
   if (c.evening && !affinity) {
     const tags = facets(game);
     if (tags.some((t) => /коротки[еая]+ (?:мисси|сесси)|для двоих/.test(t))) score += 4;
@@ -1092,8 +1102,11 @@ function reasonFor(game, c, affinity, similar) {
     parts.push(`Общее с ${similar.title} — ${pair}.${extra}`);
   }
   const interest = [...c.genres, ...c.interests].find((i) => matchesInterest(game, i));
-  if (!parts.length && interest) parts.push(`Под твой интерес «${interest}»`);
-  if (!parts.length && game.summary) parts.push(game.summary.match(/^[^.!?]+[.!?]?/u)?.[0] || game.summary);
+  const lead = game.summary ? game.summary.match(/^[^.!?]+[.!?]?/u)?.[0] || game.summary : '';
+  // A bare "matches your interest" explains nothing; show what the game is about and why it fits.
+  if (!parts.length && interest && lead) parts.push(`${lead.replace(/[.!?]$/u, '')}. Подходит под «${interest}»`);
+  else if (!parts.length && interest) parts.push(`Под твой интерес «${interest}»`);
+  if (!parts.length && lead) parts.push(lead);
   if (c.evening && !similar) {
     const tags = facets(game);
     if (tags.includes('короткие миссии')) parts.push('за вечер можно выполнить короткую миссию');
@@ -1783,7 +1796,7 @@ function guideResponse({ game, message, plan, progress, respond }) {
   const guide = matched;
   if (!guide && beginner && game.summary)
     return reply(
-      `${game.title}. ${game.summary} ${all.length ? 'Выбери тему ниже или напиши свой вопрос.' : 'Какой момент игры разобрать подробнее?'}`,
+      `${game.title}. ${game.summary} ${all.length ? 'Отдельного проверенного гайда для новичков по этой игре в справочнике пока нет, зато есть разборы ниже. Выбери тему или напиши, что именно не получается.' : 'Проверенного гайда для новичков пока нет. Какой момент игры разобрать подробнее?'}`,
       { topic: '', step: 0, closed: false, unverified: false },
       {
         suggestions: [...all]
@@ -2011,6 +2024,21 @@ function distinctiveGuideOwner(message, games) {
   matches.sort((a, b) => b.score - a.score);
   return matches.length && (!matches[1] || matches[0].score > matches[1].score) ? matches[0].game.id : null;
 }
+function continuedTitle(message, games) {
+  // A catalog title followed by another Latin word ("Hollow Knight Silksong", "Elden Ring Nightreign") is a different game.
+  for (const [seq] of message.matchAll(/[A-Za-z][A-Za-z0-9:'’&-]*(?:\s+[A-Za-z0-9][A-Za-z0-9:'’&-]*){1,8}/gu)) {
+    const key = ` ${fold(seq)} `;
+    for (const game of games)
+      for (const alias of dialogueNames(game)) {
+        if (!/[a-z]$/.test(alias) || !key.startsWith(` ${alias} `)) continue;
+        const tail = key.slice(alias.length + 2).trim().split(' ')[0];
+        if (tail && /^[a-z]/.test(tail) && !TITLE_TAIL_OK.has(tail) &&
+            !games.some((other) => dialogueNames(other).some((name) => key.startsWith(` ${name} `) && name.length > alias.length)))
+          return clean(seq, 75);
+      }
+  }
+  return '';
+}
 function unknownTitle(message, games) {
   // Read only a title slot, never a bare capitalized word. A known location/guide can supply that slot too.
   const quoted = Array.from(
@@ -2027,7 +2055,7 @@ function unknownTitle(message, games) {
     /(?:я (?:сейчас |теперь )?(?:играю в|прохожу игру)|в (?:новой |другой )?игре|имел[аи]? в виду игру|переключимся на игру)\s+([А-ЯЁ][а-яёА-ЯЁ\d-]*(?:\s+(?:[А-ЯЁ][а-яёА-ЯЁ\d-]*|[0-9]+)){0,5})/u,
   )?.[1];
   const raw = clean(quoted || latin || declared, 75);
-  if (!raw) return '';
+  if (!raw) return continuedTitle(message, games);
   const key = fold(raw);
   if (
     !key ||
@@ -2192,6 +2220,22 @@ function topicDecision(message, games, context, mode, gameId, profile) {
     resolvesPending,
   };
 }
+const KEYBOARD_ROWS = ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбю', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+const STARTER_SUGGESTIONS = ['Во что поиграть с другом на выходных?', 'Подбери игру до 1 500 рублей', 'Как победить Маргита в Elden Ring?'];
+// Greetings, thanks and keyboard mashes are not game questions: answer them without asking "which game?".
+function smallTalk(t, games) {
+  if (/^(?:привет|приветик|здравствуй(?:те)?|здарова|хай|hi|hello|добрый (?:день|вечер)|доброе утро|йо|ку)(?: (?:бот|банка|напарник))?$/.test(t))
+    return { text: 'Привет! Я игровой напарник BANKA. Подберу игру под твой ПК, бюджет и компанию или помогу пройти сложное место. С чего начнём?', suggestions: STARTER_SUGGESTIONS };
+  if (/^(?:спасибо|спс|благодарю|пасиб[оа]?|thanks|thx|круто спасибо|понял спасибо|ок спасибо)(?: (?:большое|огромное))?$/.test(t))
+    return { text: 'Рад помочь! Если застрянешь дальше или захочешь новую игру — просто напиши.', suggestions: STARTER_SUGGESTIONS.slice(0, 2) };
+  const tokens = t.split(' ').filter(Boolean);
+  if (tokens.length > 3 || mentionHits(t, games).length) return null;
+  const mash = tokens.length > 0 && tokens.every((w) => w.length >= 4 && !/\d/.test(w) &&
+    (KEYBOARD_ROWS.some((row) => [...w].every((ch) => row.includes(ch))) || /фыв|ывап|вапр|олдж|йцук|цуке|ячсм|asdf|sdfg|qwer|wert|zxcv/.test(w) || /[бвгджзйклмнпрстфхцчшщbcdfghjklmnpqrstvwxz]{5,}/.test(w)));
+  if (mash)
+    return { text: 'Не разобрал запрос. Напиши, во что хочется поиграть, или задай вопрос по конкретной игре — например, «кооператив на двоих до 1 500 ₽».', suggestions: STARTER_SUGGESTIONS };
+  return null;
+}
 function needGame(neutral, context, options, q, games, unknown = '') {
   const choices = options.map((id) => games.find((g) => g.id === id)).filter(Boolean);
   const wording = unknown
@@ -2272,6 +2316,8 @@ export async function answer({
       text: 'Игровой каталог сейчас недоступен. Попробуй ещё раз чуть позже.',
       fallbackReason: 'catalog_unavailable',
     };
+  const small = smallTalk(t, games);
+  if (small) return { ...neutral, type: 'clarification', ...small };
   const requestedPlayers = parsedNumbers(q).players;
   if (requestedPlayers !== null && (requestedPlayers < 1 || requestedPlayers > 256)) {
     return { ...neutral, type: 'clarification', text: 'Укажи размер группы от 1 до 256 игроков.' };

@@ -112,7 +112,7 @@ test('название над подборкой берётся из текущ�
   }
 });
 
-test('в сообщении нет списка игр, внешней подписи и ссылок на справку', () => {
+test('в сообщении гайда нет списка игр и внешней подписи, источник виден под ответом', () => {
   const mockElement = new EventTarget();
   mockElement.querySelector = () => mockElement;
   const root = { innerHTML: '', querySelector: () => mockElement };
@@ -144,6 +144,8 @@ test('в сообщении нет списка игр, внешней подп�
   assert.doesNotMatch(root.innerHTML, /<select|AI · CometAPI/);
   const messages = root.innerHTML.split('aria-live="polite">')[1].split('class="chat-composer')[0];
   assert.match(messages, /Осмотри коготь/);
-  assert.doesNotMatch(messages, /example.com|Источники|Материал к ответу/);
+  // The guide source is shown right under the answer as a compact chip, not as a list of games or a caption.
+  assert.match(messages, /class="companion-sources"[\s\S]+example\.com/);
+  assert.doesNotMatch(messages, /class="companion-games"|AI · CometAPI/);
   assert.match(root.innerHTML, /<dialog[^>]+companion-answer-info[\s\S]+example.com/);
 });

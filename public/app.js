@@ -11,11 +11,11 @@ import {
   matchesGameName,
   nextDiscovery,
 } from './hub.js';
-import { bindReturnCard, createPanelVisits, homeReturnCard } from './retention.js';
+import { bindReturnCard, createPanelVisits, homeReturnCard, visitStreak } from './retention.js';
 import { offerMarkup } from './offers.js';
 import { gameWallets, paymentNote, purchaseOptions, walletUrl } from './wallets.js';
 import { ic } from './icons.js';
-import { bindPromptForm, chatRequestId, fitMessageField, receivedChatHistory, renderChat } from './chat.js';
+import { bindPromptForm, chatRequestId, fitMessageField, rateReply, receivedChatHistory, renderChat } from './chat.js';
 import { avatarMarkup, showProfile } from './profile.js';
 import { collectionEntry, collectionGames, collectionMarkup, collectionUrl, shareLink } from './collections.js';
 
@@ -146,10 +146,31 @@ const grid = (games) => `<div class="card-grid">${games.map((game) => card(game)
 const empty = (icon, title, sub, action = '') =>
   `<div class="empty">${ic(icon, 30)}<h2>${esc(title)}</h2><p>${esc(sub)}</p>${action}</div>`;
 const panelVisits = createPanelVisits();
+// The hero field cycles through real example requests while empty: it shows what the companion can do.
+const rotatingExamples = {
+  pick: ['Например, кооператив на двоих до 1 500 ₽', 'Что-то похожее на Cyberpunk 2077', 'Сюжетная игра на два вечера', 'i5-8400, GTX 1060, 16 ГБ — что пойдёт?', 'Хоррор на четверых по сети'],
+  guide: ['Как победить Маргита в Elden Ring?', 'Как собрать нетраннера в Cyberpunk 2077?', 'Что прокачать для первого побега в Hades?', 'Cyberpunk 2077 тормозит — что проверить?'],
+};
+let placeholderTimer;
+function rotatePlaceholder(field) {
+  clearInterval(placeholderTimer);
+  if (!field || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const list = rotatingExamples[field.dataset.rotate];
+  if (!list || (field.dataset.rotate === 'guide' && hubState.game)) return;
+  let i = 0;
+  placeholderTimer = setInterval(() => {
+    if (!field.isConnected) return clearInterval(placeholderTimer);
+    if (field.value || document.activeElement === field) return;
+    i = (i + 1) % list.length;
+    field.classList.add('is-swapping');
+    setTimeout(() => { field.placeholder = list[i]; field.classList.remove('is-swapping'); }, 220);
+  }, 3200);
+}
 function home() {
   const returnCard = pending ? null : homeReturnCard(state, panelVisits, () => nextDiscovery(state));
   root.innerHTML = homeMarkup(state, esc, card, returnCard);
   bindPromptForm(root.querySelector('form[data-prompt="hub"]'));
+  rotatePlaceholder(root.querySelector('#hub-question'));
   bindReturnCard({
     root, card:returnCard, demo:state.user.isDemo, visits:panelVisits, track,
     openProfile:() => {
@@ -446,6 +467,13 @@ function chatScroll() {
     }
   });
 }
+let awaitingReturn = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !awaitingReturn) return;
+  awaitingReturn = false;
+  track('tab_return');
+  drawNav();
+});
 async function submitChat(query, extra = {}) {
   const message = String(query || '').trim();
   if (!message) return;
@@ -474,6 +502,10 @@ async function submitChat(query, extra = {}) {
     failedRequest = request;
   } finally {
     pending = null;
+    if (document.hidden && !chatError) {
+      document.title = '● Ответ готов · BANKA AI';
+      awaitingReturn = true;
+    }
     if (view === 'chat') {
       const log = root.querySelector('.companion-thread');
       const follow = !log || (getComputedStyle(log).overflowY === 'auto'
@@ -613,6 +645,20 @@ document.addEventListener('click', (event) => {
     gameOpener = { href, index: matches.indexOf(t) };
   }
   const { save, guide, game, handoff, suggest, action } = t.dataset;
+  if (t.dataset.feedback) {
+    const helpful = t.dataset.feedback === 'up';
+    rateReply(t.dataset.feedbackKey, helpful ? 'up' : 'down');
+    track(helpful ? 'answer_helpful' : 'answer_unhelpful', getGame(t.dataset.feedbackGame)?.id);
+    chatPage();
+    root.querySelector('.companion-feedback')?.focus?.({ preventScroll: true });
+    return;
+  }
+  if (t.hasAttribute('data-profile-meter')) {
+    track('profile_meter_click');
+    $('#profile-button').focus({ preventScroll: true });
+    profilePanel();
+    return;
+  }
   if (save !== undefined) {
     void toggleSave(save);
     return;
@@ -773,6 +819,10 @@ document.addEventListener('submit', (e) => {
 async function boot() {
   try {
     Object.assign(state, await api('bootstrap'), { ready: true });
+    try {
+      state.streak = visitStreak();
+      if (state.streak.fresh && state.streak.days >= 2) track('streak_view');
+    } catch { state.streak = null; }
     if (location.protocol !== 'file:') {
       const entry = collectionEntry(location.pathname, getGame);
       if (entry !== null) history.replaceState(null, '', entry);

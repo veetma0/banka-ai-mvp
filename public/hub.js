@@ -1,6 +1,6 @@
 import { ic } from './icons.js';
 import { offerMarkup } from './offers.js';
-import { returnCardMarkup } from './retention.js';
+import { returnCardMarkup, profileMeter } from './retention.js';
 
 const hints = [
   ['users', 'Вдвоём', 'Во что поиграть с другом на выходных?'],
@@ -26,6 +26,14 @@ export function poster(g, esc, { rank = false } = {}) {
   const position = rank && g.trend?.rank;
   return `<img src="${esc(g.image)}" alt="" loading="lazy" decoding="async">
     ${position && g.trend.kind?.startsWith('steam-') ? `<span class="poster-rank"><b>№ ${position}</b> ${g.trend.kind === 'steam-top-sellers' ? 'по продажам' : 'по онлайну'}</span>` : ''}`;
+}
+const dayWord = n => ({ one: 'день', few: 'дня', many: 'дней', other: 'дня' })[new Intl.PluralRules('ru').select(n)];
+function meterButton(meter, esc) {
+  if (meter.filled === meter.total)
+    return `<span class="station-context">${ic('check',15)}С учётом твоего профиля</span>`;
+  return `<button type="button" class="station-meter" data-profile-meter aria-label="Профиль подбора заполнен на ${meter.percent}%. Дополнить профиль">
+    <span class="station-meter-ring" style="--p:${meter.percent}"><b>${meter.percent}%</b></span>
+    <span><b>${meter.filled ? 'Профиль подбора' : 'Настрой профиль'}</b><small>${meter.filled ? 'Дополни — подборки станут точнее' : 'ПК, бюджет и жанры — для точных подборок'}</small></span></button>`;
 }
 function intro(guide) {
   return `<header class="station-intro">
@@ -64,13 +72,25 @@ function assistant(state, esc, returnCard) {
         <div class="station-modes" role="group" aria-label="Задача помощника">${modes.map(([key, icon, title]) =>
           `<button type="button" data-hub-mode="${key}" aria-pressed="${hubState.mode === key}">${ic(icon,17)}${title}</button>`
         ).join('')}</div>
+        <div class="station-side">
+        ${state.streak?.days >= 2 ? `<span class="station-streak" title="Лучшая серия: ${state.streak.best} дн. Каждый день — новые «Открытия дня»">${ic('flame',15)}<b>${state.streak.days}</b> ${dayWord(state.streak.days)} подряд</span>` : ''}
         ${state.history.length && returnCard?.href !== '#chat' ? `<a href="#chat" class="station-history">${ic('history',15)}Мой диалог</a>` : ''}
+        </div>
       </div>
       <form class="station-form" data-prompt="hub">
+        <div class="station-greeting">
+          <span class="station-avatar"><img src="/assets/mark.svg" alt="" width="30" height="30"><i aria-hidden="true"></i></span>
+          <div><b>BANKA AI <small>онлайн</small></b>
+          <p>${guide
+            ? (game ? `Продолжим ${esc(game.title)}. Опиши, где застрял — разберу по шагам и дам источник.` : 'Назови игру и момент, где застрял — разберу по шагам и покажу источник.')
+            : 'Расскажи, с кем играешь, на чём и какой бюджет — подберу 3 игры и объясню каждый выбор.'}</p></div>
+        </div>
         <label class="station-hidden" for="hub-question">${guide ? 'На каком моменте нужна помощь?' : 'Во что хочется сыграть?'}</label>
-        <textarea id="hub-question" name="message" rows="2" required maxlength="700" placeholder="${placeholder}">${esc(hubState[hubState.mode])}</textarea>
+        <textarea id="hub-question" name="message" rows="2" required maxlength="700" placeholder="${placeholder}" data-rotate="${guide ? 'guide' : 'pick'}">${esc(hubState[hubState.mode])}</textarea>
         <div class="station-bar">
-          <span class="station-context">${ic(guide ? 'focus' : 'sliders',15)}${guide ? esc(game?.title || 'Определю игру по вопросу') : 'С учётом профиля'}</span>
+          ${guide
+            ? `<span class="station-context">${ic('focus',15)}${esc(game?.title || 'Определю игру по вопросу')}</span>`
+            : meterButton(profileMeter(state.profile), esc)}
           <button type="submit" class="station-send">${guide ? 'Спросить' : 'Подобрать'}${ic('send',16)}</button>
         </div>
       </form>
