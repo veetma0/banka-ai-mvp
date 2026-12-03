@@ -22,14 +22,12 @@ const starterPrompts = [
 export function renderChat({root, state, pending, chatError, failedRequest, ic, esc, form, getGame, source}) {
   const history = state.history || [];
   const previous = history.findLast(turn => turn.role === 'assistant')?.reply;
-  const active = getGame(pending?.gameId || previous?.activeGameId || state.profile?.playing);
+  const needsGame = previous?.awaitingGame === true;
+  const active = !pending && !chatError && !needsGame && previous?.activeGameId ? getGame(previous.activeGameId) : null;
   const hasConversation = Boolean(history.length || pending || failedRequest);
-  const guidable = state.games.filter(game => game.guides?.length || game.id === active?.id);
   const lock = pending ? 'disabled' : '';
   const gameUrl = game => '#game/' + esc(encodeURIComponent(game.id));
   const robot = '<span class="companion-bot" aria-hidden="true"><i></i><b></b></span>';
-  const before = root.querySelector?.('.companion-side');
-  const sideOpen = before ? before.open : Boolean(globalThis.matchMedia?.('(min-width: 860px)').matches);
 
   function suggestion(item, game) {
     const query = typeof item === 'string' ? item : item?.query;
@@ -52,7 +50,7 @@ export function renderChat({root, state, pending, chatError, failedRequest, ic, 
       <div class="companion-game-body"><div class="companion-genre">${esc((game.genres || []).slice(0,2).join(' · '))}</div>
       <h3><a href="${gameUrl(game)}">${esc(game.title)}</a></h3>${rec.reason ? `<p>${esc(rec.reason)}</p>` : ''}
       ${offerMarkup(game,{compact:true})}
-      <div class="companion-game-actions"><a class="companion-detail" href="${gameUrl(game)}">Карточка игры ${ic('right',13)}</a>${game.guides?.length ? `<button type="button" class="companion-guide" data-chat-guide="${id}" data-game-id="${id}" ${lock}>${ic('book',14)} Гайд</button>` : ''}</div>
+      <div class="companion-game-actions"><a class="companion-detail" href="${gameUrl(game)}">Карточка игры ${ic('right',13)}</a>${game.guides?.length ? `<button type="button" class="companion-guide" data-chat-guide="${id}" data-game-id="${id}" ${lock}>${ic('chat',14)} Спросить об игре</button>` : ''}</div>
       </div></article>`;
   }
   function guideText(text, reply) {
@@ -65,52 +63,58 @@ export function renderChat({root, state, pending, chatError, failedRequest, ic, 
     if (message.role === 'user') return mine(message.text);
     const reply = message.reply || {};
     const recs = (reply.recommendations || []).map(recommendation).join('');
-    const sources = (reply.sources || []).map(source).join('');
-    const title = getGame(reply.activeGameId)?.title;
-    const typeLabel = reply.type === 'guide' ? (title || 'Прохождение') : reply.type === 'recommendations' ? 'Подбор игр' : '';
-    const fallback = reply.mode === 'catalog' && fallbackCopy[reply.fallbackReason];
     const missing = reply.progress?.unverified || reply.type === 'clarification' || (reply.type === 'recommendations' && !recs);
     return `<article class="companion-response ${missing ? 'companion-clarify' : ''}" aria-label="Ответ BANKA AI">
-      <div class="companion-byline">${robot}<strong>BANKA AI</strong>${typeLabel ? `<span>${esc(typeLabel)}</span>` : ''}</div>
+      <div class="companion-byline">${robot}<strong>BANKA AI</strong></div>
       ${guideText(String(reply.text || message.text || ''),reply)}
       ${recs ? `<div class="companion-games" aria-label="Подходящие игры">${recs}</div>` : ''}
-      ${sources ? `<details class="companion-sources" ${reply.type === 'guide' ? 'open' : ''}><summary>${ic('book',13)} Источники <span>${(reply.sources || []).length}</span> ${ic('chevron',13)}</summary><div>${sources}</div></details>` : ''}
-      <div class="companion-mode">${ic(reply.mode === 'ai' ? 'sparkles' : 'layers',13)} ${esc(fallback || (reply.mode === 'ai' ? 'AI · CometAPI' : 'Игровой каталог'))}</div>
     </article>`;
   }
-  function gamePanel(game) {
-    const current = game && active?.id === game.id;
-    const progress = current && previous?.activeGameId === game.id && previous?.progress;
-    return `${game ? `<a href="${gameUrl(game)}" class="companion-side-art"><img src="${esc(game.image)}" alt="" decoding="async"></a>
-        <a class="companion-side-title" href="${gameUrl(game)}">${esc(game.title)} ${ic('right',14)}</a>` : ''}
-      ${progress?.stage ? `<p class="companion-stage"><small>Твоя отметка</small>${esc(progress.stage)}</p>` : ''}
-      ${progress?.topic && !progress.unverified ? `<p class="companion-stage"><small>Последняя тема</small>${esc(progress.topic)}</p>` : ''}
-      ${game ? `<button type="button" class="companion-enter" data-chat-guide="${esc(game.id)}" data-game-id="${esc(game.id)}" ${lock}>${ic('book',15)} ${current ? 'Вернуться к гайдам' : 'Начать прохождение'} ${ic('arrow',14)}</button>` : ''}`;
-  }
   const starter = `<div class="companion-welcome"><div class="companion-welcome-art" aria-hidden="true"></div>
-    <div><h2>Во что играем?</h2><p>Опиши, что ищешь, или выбери игру и расскажи, где застрял.</p></div></div>
+    <div><h2>Во что играем?</h2><p>Расскажи, во что хочется поиграть или на каком моменте нужна подсказка.</p></div></div>
     <div class="companion-starters" aria-label="Начать подбор">${starterPrompts.map(s => `<button type="button" data-suggest="${esc(s.query)}">${ic(s.icon,17)}<span>${esc(s.label)}</span>${ic('arrow',14)}</button>`).join('')}</div>`;
-  const previousGame = previous?.type === 'guide' ? getGame(previous.activeGameId) : null;
+  const previousGame = previous?.type === 'guide' && !needsGame ? active : null;
   const prompts = Array.isArray(previous?.suggestions) && previous.suggestions.length
     ? previous.suggestions
     : previous?.type === 'recommendations' && previous.recommendations?.length ? ['А подешевле?', 'А за два вечера?', 'Покажи ещё варианты'] : [];
-  const sideDefault = active || (previous?.recommendations || []).map(r => getGame(r.id)).find(g => g?.guides?.length)
-    || guidable.find(g => state.favorites?.includes(g.id)) || guidable.find(g => g.guides?.some(guide => guide.steps?.length)) || guidable[0];
-  const activeLabel = active?.id === state.profile?.playing ? 'Сейчас играешь' : 'Игра в фокусе';
+  const materials = (previous?.sources || []).filter(item => {
+    try { return typeof item?.title === 'string' && new URL(item.url).protocol === 'https:'; }
+    catch { return false; }
+  });
+  const about = !pending && !chatError && materials.length > 0;
+  const fallback = !pending && !chatError && previous?.mode === 'catalog' && fallbackCopy[previous.fallbackReason];
   const waiting = pending ? `${mine(pending.message)}<article class="companion-response companion-wait" role="status">${robot}<span>${pending.mode === 'guide' ? 'Сверяю гайд' : 'Проверяю каталог'}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></article>` : '';
   const error = chatError ? `<div class="error-box" role="alert">${esc(chatError)}${failedRequest ? '<div class="retry-area"><button type="button" class="secondary" data-action="retry-chat">Повторить запрос</button></div>' : ''}</div>` : '';
 
   root.innerHTML = `<section class="chat-shell companion"><a class="back" href="#home">${ic('back',15)} На главную</a>
-    <header class="companion-header"><div class="companion-avatar">${robot}</div><div><h1>Игровой напарник</h1><p>${active ? `${activeLabel} · ${esc(active.title)}` : 'Подбор игр и помощь в прохождении'}</p></div>
-    ${hasConversation ? `<button type="button" class="secondary" data-action="clear-chat" aria-label="Новый диалог" ${lock}>${ic('chat',16)}<span>Новый диалог</span></button>` : ''}</header>
-    <div class="companion-layout"><div class="companion-main"><div class="messages companion-thread" aria-live="polite">${hasConversation ? '' : starter}${history.map(turn).join('')}${waiting}${!pending && chatError && failedRequest ? mine(failedRequest.message) : ''}${error}</div>
+    <header class="companion-header"><div class="companion-avatar">${robot}</div><div><h1>Игровой напарник</h1>
+      <p>${active ? `Обсуждаем <a class="companion-focus" href="${gameUrl(active)}">${esc(active.title)}</a>` : 'Подбор игр и помощь в прохождении'}</p></div>
+      ${hasConversation ? `<div class="companion-header-actions">
+        ${about ? `<button type="button" class="companion-about-button" data-about-reply aria-haspopup="dialog" aria-controls="companion-answer-info">${ic('book',15)} Об этом ответе</button>` : ''}
+        <button type="button" class="secondary" data-action="clear-chat" aria-label="Новый диалог" ${lock}>${ic('chat',16)}<span>Новый диалог</span></button>
+      </div>` : ''}</header>
+    ${fallback ? `<p class="companion-status" role="status">${esc(fallback)}</p>` : ''}
+    <div class="messages companion-thread" aria-live="polite">${hasConversation ? '' : starter}${history.map(turn).join('')}${waiting}${!pending && chatError && failedRequest ? mine(failedRequest.message) : ''}${error}</div>
     ${!pending && !chatError && prompts.length ? `<div class="companion-follow" aria-label="Продолжить диалог">${prompts.slice(0,4).map(s => suggestion(s,previousGame)).join('')}</div>` : ''}
-    <div class="chat-composer companion-composer">${form('chat', active ? 'Спроси про игру или уточни запрос' : 'Напиши напарнику…')}</div></div>
-    ${guidable.length ? `<details class="companion-side" ${sideOpen ? 'open' : ''}><summary>${ic('game',18)}<span>${active ? activeLabel : 'Прохождение игры'}</span>${ic('chevron',15)}</summary>
-      <div class="companion-side-body"><label><span>${active ? 'Сменить игру' : 'Выбери игру для гайда'}</span><select class="select" data-comp-game-picker ${lock}>${guidable.map(g => `<option value="${esc(g.id)}" ${sideDefault?.id === g.id ? 'selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>
-      <div data-comp-game-preview>${gamePanel(sideDefault)}</div></div></details>` : ''}
-    </div></section>`;
-  root.querySelector?.('[data-comp-game-picker]')?.addEventListener('change', event => {
-    root.querySelector('[data-comp-game-preview]').innerHTML = gamePanel(getGame(event.target.value));
-  });
+    <div class="chat-composer companion-composer">${form('chat', active ? 'Уточни вопрос или начни новую тему…' : 'Напиши напарнику…')}</div>
+    ${about ? `<dialog class="companion-info" id="companion-answer-info" aria-labelledby="companion-info-title">
+      <div class="modal-pad"><button type="button" class="dialog-close" data-close-about aria-label="Закрыть">${ic('x',17)}</button>
+      <h2 class="modal-title" id="companion-info-title">Об этом ответе</h2>
+      <p class="companion-info-caption">${previous.progress?.unverified ? 'Подтверждённого гайда по этому вопросу пока нет. Ниже справочные материалы об игре.' : 'Материалы к последнему ответу напарника.'}</p>
+      <div class="companion-info-links">${materials.map(source).join('')}</div>
+      ${active && previous.progress?.stage ? `<p class="companion-info-stage"><strong>Твоя отметка</strong>${esc(previous.progress.stage)}</p>` : ''}</div>
+    </dialog>` : ''}</section>`;
+
+  if (about) {
+    const trigger = root.querySelector('[data-about-reply]');
+    const dialog = root.querySelector('#companion-answer-info');
+    trigger.addEventListener('click', () => dialog.showModal());
+    dialog.querySelector('[data-close-about]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', event => {
+      if (event.target !== dialog) return;
+      const box = dialog.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+    });
+    dialog.addEventListener('close', () => trigger.focus({preventScroll:true}));
+  }
 }

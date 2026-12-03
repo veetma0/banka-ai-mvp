@@ -50,9 +50,11 @@ export function publicReply(result, fallbackReason) {
   const reply = {type: result.type, text: result.text, recommendations,
     gameIds: recommendations.map(r => r.id), sources: result.sources || [], mode: result.mode,
     provider: result.mode === 'ai' ? 'cometapi' : 'catalog'};
-  const active = result.activeGameId ?? result.context?.activeGameId;
-  if (active && result.type !== 'recommendations') {
-    reply.activeGameId = active;
+  const context = result.context || {};
+  const active = Object.hasOwn(result,'activeGameId') ? result.activeGameId : context.activeGameId;
+  reply.awaitingGame = Boolean(context.awaitingGame);
+  reply.activeGameId = reply.awaitingGame ? null : active || null;
+  if (reply.activeGameId && result.type !== 'recommendations') {
     const entry = result.context?.progress?.[active];
     if (entry) reply.progress = Object.fromEntries(['topic','step','stage','closed','unverified'].filter(key=>entry[key]!==undefined).map(key=>[key,entry[key]]));
   }

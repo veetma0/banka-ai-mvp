@@ -54,23 +54,86 @@ function matchesInterest(game, value) {
   const key = fold(value);
   return facets(game).some((facet) => facet === key || interestKeys(facet).includes(key));
 }
-function mentioned(text, games) {
-  const padded = ` ${fold(text)} `;
-  const hits = [];
-  for (const game of games) {
-    for (const name of names(game)) {
-      const start = padded.indexOf(` ${name} `);
-      if (start >= 0) hits.push({ game, start, end: start + name.length + 1, length: name.length });
-    }
+// Match complete title tokens. Only the title inflects: ordinary words containing a short alias stay ordinary.
+const NICKNAMES = {
+  'gta-vi': ['гта', 'gta'],
+  'gta-v-enhanced': ['гта', 'gta'],
+  'counter-strike-2': ['контра', 'кс', 'ксочка'],
+  'dota-2': ['дотан', 'доточка'],
+  'skyrim-special-edition': ['тес5', 'скайримка'],
+  'elden-ring': ['элда', 'элден ринга'],
+  'baldurs-gate-3': ['балдурка', 'балдура 3'],
+  'binding-of-isaac-rebirth': ['айзэк', 'исаак'],
+  'dishonored-2': ['дизонорда', 'дизонорид'],
+  hades: ['эйдес'],
+  'deep-rock-galactic': ['дип рок'],
+  'dead-by-daylight': ['дбдшка'],
+};
+const aliasCache = new WeakMap();
+function inflections(word) {
+  if (!/^[а-я]{3,}$/u.test(word)) return [];
+  if (word.endsWith('ия')) return ['ии', 'ию', 'ией'].map((s) => word.slice(0, -2) + s);
+  if (/[ая]$/.test(word))
+    return ['е', 'у', 'ю', 'ой', 'ою', 'ы', 'и', 'ей'].map((s) => word.slice(0, -1) + s);
+  if (/[йь]$/.test(word)) return ['е', 'я', 'ю', 'ем', 'и'].map((s) => word.slice(0, -1) + s);
+  if (/[бвгджзклмнпрстфхцчшщ]$/.test(word)) return ['а', 'у', 'е', 'ом', 'ы', 'и'].map((s) => word + s);
+  return [];
+}
+function dialogueNames(game) {
+  if (aliasCache.has(game)) return aliasCache.get(game);
+  const phrases = new Set([...names(game), ...arr(NICKNAMES[game.id])].map(fold).filter(Boolean));
+  for (const name of [...phrases]) {
+    const tokens = name.split(' ');
+    // The last lexical component carries the case ending even before sequel numbers.
+    const index = tokens.findLastIndex((w) => /^[а-я]{3,}$/u.test(w));
+    if (index >= 0)
+      for (const variant of inflections(tokens[index])) {
+        const copy = tokens.slice();
+        copy[index] = variant;
+        phrases.add(copy.join(' '));
+      }
   }
+  const result = [...phrases].sort((a, b) => b.length - a.length);
+  aliasCache.set(game, result);
+  return result;
+}
+function mentionHits(text, games) {
+  const padded = ` ${fold(text)} `,
+    hits = [];
+  for (const game of games)
+    for (const alias of dialogueNames(game)) {
+      const needle = ` ${alias} `;
+      for (
+        let start = padded.indexOf(needle);
+        start >= 0;
+        start = padded.indexOf(needle, start + needle.length - 1)
+      ) {
+        const end = start + alias.length + 1;
+        if (
+          game.id === 'control-ultimate-edition' &&
+          /^контрол/.test(alias) &&
+          /^ (?:отдачи|точек|ресурсов|урона|карты|врагов)(?: |$)/.test(padded.slice(end))
+        )
+          continue;
+        hits.push({ game, start, end, alias });
+      }
+    }
   const kept = [];
-  for (const hit of hits.sort((a, b) => b.length - a.length)) {
+  for (const hit of hits.sort((a, b) => b.alias.length - a.alias.length)) {
     if (
-      !kept.some((other) => other.game.id === hit.game.id || (hit.start < other.end && hit.end > other.start))
+      !kept.some(
+        (k) =>
+          k.start < hit.end &&
+          k.end > hit.start &&
+          !(k.start === hit.start && k.end === hit.end && k.game.id !== hit.game.id),
+      )
     )
       kept.push(hit);
   }
-  return kept.sort((a, b) => a.start - b.start).map((hit) => hit.game);
+  return kept.sort((a, b) => a.start - b.start);
+}
+function mentioned(text, games) {
+  return [...new Map(mentionHits(text, games).map((h) => [h.game.id, h.game])).values()];
 }
 function platforms(text) {
   const value = fold(text);
@@ -230,6 +293,7 @@ function overlay(base, addition) {
 }
 function actionRef(t, previous) {
   t = t.replaceAll('в первую очередь', '');
+  if (/(?:перв|втор|трет)[а-я]* (?:фаз|глав|мисси|босс|задани|акт|уров|шаг|локаци)/.test(t)) return null;
   if (/перв(?:ая|ой|ую|ое|ый|ого)|номер 1/.test(t)) return previous[0];
   if (/втор(?:ая|ой|ую|ое|ого)|номер 2/.test(t)) return previous[1];
   if (/трет(?:ья|ий|ью|ьей|ьего)|номер 3/.test(t)) return previous[2];
@@ -729,7 +793,7 @@ function promptCandidates({ games, message, history, profile, filters, context, 
       gameId,
       ...targets.map((g) => g.id),
       ref,
-      context?.activeGameId || context?.gameId || knownGameId(profile?.playing, games),
+      priorFocus(context || {}, games) || (!context?.awaitingGame && knownGameId(profile?.playing, games)),
     ].filter(Boolean),
   );
   const guideIntent =
@@ -828,7 +892,9 @@ async function interpret({
     current: clean(message, 1200),
     mode: clean(mode, 15),
     selected: clean(
-      gameId || context?.activeGameId || context?.gameId || knownGameId(profile?.playing, games),
+      gameId ||
+        priorFocus(context || {}, games) ||
+        (!context?.awaitingGame && knownGameId(profile?.playing, games)),
       45,
     ),
     progress: clean(context?.progress?.[gameId || context?.activeGameId || context?.gameId]?.stage, 120),
@@ -1028,6 +1094,16 @@ function readProgress(value, games) {
   }
   return progress;
 }
+const sentenceSegmenter =
+  typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ru', { granularity: 'sentence' }) : null;
+function evidenceSentences(text) {
+  if (sentenceSegmenter)
+    return [...sentenceSegmenter.segment(text)].map((item) => item.segment.trim()).filter(Boolean);
+  return String(text)
+    .split(/(?<=[.!?])\s+(?=[А-ЯЁA-Z])/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 function guideSteps(guide) {
   if (!guide) return [];
   const explicit = arr(guide.steps)
@@ -1036,7 +1112,7 @@ function guideSteps(guide) {
   if (explicit.length >= 2) return explicit.slice(0, 12);
   const full = clean(guide.answer, 1400);
   if (!/(?:затем|когда освободится|повтори тот же тест|после переката)/iu.test(full)) return [];
-  const sentences = full.match(/[^.!?]+[.!?]+|[^.!?]+$/gu) || [];
+  const sentences = evidenceSentences(full);
   return sentences
     .map((s) => s.trim())
     .filter((s) => s.length > 10 && !/^(?:это |эта |так можно|альтернатива|если проблема)/i.test(s))
@@ -1151,7 +1227,7 @@ function guideResponse({ game, message, plan, progress, respond }) {
         w.length >= 4 &&
         !/^(?:когда|делать|какой|какая|этого|этой|этим|теперь|потом|именно|нужно|тогда)$/.test(w),
     );
-    const sentences = old.answer.match(/[^.!?]+[.!?]+|[^.!?]+$/gu) || [];
+    const sentences = evidenceSentences(old.answer);
     const matches = sentences
       .map((line, i) => ({
         i,
@@ -1243,6 +1319,218 @@ function noResults(c, games) {
   }
   return `${text} Напиши, что можно поменять — бюджет, платформу, жанр или число игроков.`;
 }
+const OTHER_GAME =
+  /друг(?:ая|ую|ой) игр|(?:сменим|смени|меняем|поменяй|переключи) (?:тему|игру)|(?:сменил|сменила|поменял|поменяла) игру|(?:больше )?не (?:в )?эт[ауой]+ игр/;
+const COMPARISON =
+  /сравни|сравнени|чем (?:они |игры )?отлич|в чем разниц|какую (?:из них |из этих )?выбрать|что (?:из них )?(?:выбрать|лучше|дешевле|короче)|выбираю между|что посоветуешь из/;
+const NAME_CUE =
+  /^(?:нет |так |вообще )?(?:я )?(?:про |о |об |имел[аи]? в виду|спрашиваю про |говорю про |пишу про )|вернемся к |перейдем к |теперь (?:про |о |играю )|не про /;
+function priorFocus(context, games) {
+  if (context.awaitingGame) return null;
+  const id = Object.hasOwn(context, 'activeGameId')
+    ? context.activeGameId
+    : context.type === 'guide'
+      ? context.gameId
+      : null;
+  return knownGameId(id, games) || null;
+}
+function textualTopic(text, games) {
+  const t = fold(text),
+    hits = mentionHits(t, games);
+  const starts = [
+    ...t.matchAll(
+      /(?:^| )(?:я (?:вообще |сейчас )?про |я говорю (?:о |про )|я спрашиваю (?:о |про )|(?:я )?имел[аи]? в виду |вернемся к |давай (?:теперь )?про |перейдем (?:к |на )|переключимся на |сейчас (?:я )?(?:играю в |прохожу )|теперь (?:про |играю в )|нет я о )/g,
+    ),
+  ];
+  const lastCue = starts.at(-1);
+  const tail = lastCue ? lastCue.index + lastCue[0].length : 0;
+  const eligible = hits.filter(
+    (h) => !/(?:^| )(?:не|не про|не о|не об|не в|не из)\s*$/.test(t.slice(0, h.start)),
+  );
+  const candidates = lastCue ? eligible.filter((h) => h.start >= tail) : eligible;
+  const selected = [...new Map(candidates.map((h) => [h.game.id, h.game])).values()];
+  const correction = Boolean(lastCue || NAME_CUE.test(t) || hits.length > eligible.length);
+  return {
+    all: [...new Map(hits.map((h) => [h.game.id, h.game])).values()],
+    selected,
+    correction,
+    negated: hits.length > eligible.length,
+    tail: lastCue ? t.slice(tail) : t,
+  };
+}
+function distinctiveGuideOwner(message, games) {
+  const t = fold(message),
+    qwords = words(t),
+    matches = [];
+  const vague =
+    /^(?:перв|босс|оруж|настро|игра|гайд|соло|старт|нач|помощ|легк|прохожд|задани|секрет|график|уров|друг|кооп|приглас|прокач|нович|слож|атак|здоров|режим|кампани|навык|персонаж|платформ|сюжет|доспех|экипир|сохран|требован|fps|stea[m]|патч|верси|класс|систем|перки|тактик|билд)/;
+  for (const game of games) {
+    let score = 0;
+    for (const g of arr(game.guides)) {
+      if (t === fold(g.topic)) {
+        score = 20;
+        break;
+      }
+      // A named encounter or a distinctive phrase can identify the game without its title.
+      for (const keyword of arr(g.keywords)) {
+        const tokens = words(keyword);
+        if (!tokens.length || tokens.every((w) => vague.test(w))) continue;
+        if (tokens.length === 1 && !/^[А-ЯЁA-Z][а-яёa-z]{3}/u.test(String(keyword))) continue;
+        if (tokens.every((w) => qwords.some((q) => sameStem(q, w))))
+          score = Math.max(score, tokens.length > 1 ? 8 : 5);
+      }
+    }
+    if (score) matches.push({ game, score });
+  }
+  matches.sort((a, b) => b.score - a.score);
+  return matches.length && (!matches[1] || matches[0].score > matches[1].score) ? matches[0].game.id : null;
+}
+function unknownTitle(message, games) {
+  // Read only a title slot, never a bare capitalized word. A known location/guide can supply that slot too.
+  const quoted = Array.from(
+    message.matchAll(
+      /(?:в игре|игру|играю в|переш[её]л в|(?:я )?про|похож[а-я]* на)\s+[«"“]([^»"”!?]{2,75})[»"”]/giu,
+    ),
+  ).at(-1)?.[1];
+  const latin = Array.from(
+    message.matchAll(
+      /(?:^|\s)(?:в(?: игре)?|про|похож[а-я]* на|переш[её]л на)\s+([A-Za-z][A-Za-z0-9:'’&-]*(?:\s+(?:[A-Za-z][A-Za-z0-9:'’&-]*|[0-9]+)){0,7})/giu,
+    ),
+  ).at(-1)?.[1];
+  const declared = message.match(
+    /(?:я (?:сейчас |теперь )?(?:играю в|прохожу игру)|в (?:новой |другой )?игре|имел[аи]? в виду игру|переключимся на игру)\s+([А-ЯЁ][а-яёА-ЯЁ\d-]*(?:\s+(?:[А-ЯЁ][а-яёА-ЯЁ\d-]*|[0-9]+)){0,5})/u,
+  )?.[1];
+  const raw = clean(quoted || latin || declared, 75);
+  if (!raw) return '';
+  const key = fold(raw);
+  if (
+    !key ||
+    /^(?:(?:pc|ps[45]|xbox|windows|steam|bios|discord|fps|ui|dlc|god mode|playstation|switch|nintendo|xinput|gpu|cpu|directx|vulkan|nvidia|amd|intel|settings|optics|anatomy)(?: |$))/.test(
+      key,
+    )
+  )
+    return '';
+  const hits = mentionHits(raw, games);
+  if (hits.length) {
+    const fullest = hits.sort((a, b) => b.alias.length - a.alias.length)[0];
+    const suffix = key.slice(fullest.end).trim();
+    return /^(?:[2-9]|ii|iii|iv|vi|vii|viii|ix|x)$/.test(suffix) ? raw : '';
+  }
+  if (
+    games.some((game) =>
+      arr(game.guides).some((g) =>
+        [g.topic, g.answer, ...arr(g.keywords)].some((source) => ` ${fold(source)} `.includes(` ${key} `)),
+      ),
+    )
+  )
+    return '';
+  if (distinctiveGuideOwner(raw, games)) return '';
+  return raw;
+}
+function topicDecision(message, games, context, mode, gameId, profile) {
+  const t = fold(message),
+    names = textualTopic(message, games),
+    options = arr(context.gameChoices)
+      .map((id) => knownGameId(id, games))
+      .filter(Boolean);
+  const comparison = names.all.length >= 2 && (COMPARISON.test(t) || /(?:^| )(?:vs|versus)(?: |$)/.test(t));
+  const gear =
+    /под(?:обра|бер)[а-я]* (?:для [а-я]+ |мне |лучши[а-я]* |нужны[а-я]* )?(?:предмет|билд|сборк|экипиров|оружи|способност|перки|класс|колод|команду|настройк)/.test(
+      t,
+    );
+  const clearlyDiscover =
+    /подбер[а-я]* (?:мне )?(?:игр|что)|подборк|во что (?:сыграть|поиграть)|порекомендуй (?:игр|что)|посоветуй (?:мне )?(?:что|во что|какую игру)/.test(
+      t,
+    );
+  const wantsGames =
+    comparison ||
+    SIMILAR.test(t) ||
+    (!gear && (clearlyDiscover || (!names.correction && WANT_GAMES.test(t))));
+  const unknown = unknownTitle(message, games);
+  const change = OTHER_GAME.test(t) && !wantsGames;
+  const scope = names.selected;
+  const substantiveGuide =
+    WANT_GUIDE.test(names.tail) ||
+    /(?:^| )(?:помоги|помогите|подскажи|застрял|застряла|разберем)(?: |$)/.test(names.tail) ||
+    /(?:^| )(?:как|где|куда|когда|какой|какую|что поставить|что нажать|что делать|что выбрать на панелях|зачем|сколько нужно)(?: |$)/.test(
+      names.tail,
+    ) ||
+    NEXT_STEP.test(t) ||
+    FIRST_STEP.test(t) ||
+    MEMORY_QUESTION.test(t);
+  let choice = scope.length === 1 ? scope[0].id : null;
+  const answerByPosition =
+    context.awaitingGame &&
+    options.length &&
+    /^(?:(?:в|во|о|об|про|это|берем|выбираю|я про) )?(?:(?:перв|втор|трет)[а-я]*|номер [123]|[123])(?: (?:игр[а-я]*|вариант[а-я]*))?$/.test(
+      t,
+    );
+  if (!choice && answerByPosition) choice = actionRef(t, options) || options[Number(t) - 1] || null;
+  const implied =
+    !names.all.length && !wantsGames && (substantiveGuide || mode === 'guide' || t.split(' ').length <= 6)
+      ? distinctiveGuideOwner(message, games)
+      : null;
+  const hasSelection = Boolean(choice || implied);
+  const ambiguous = scope.length > 1 && !wantsGames;
+  const refused = names.negated && !scope.length && !wantsGames;
+  const unknownCorrection = names.correction && !scope.length && !wantsGames && !implied;
+  const waiting =
+    Boolean(unknown) ||
+    (change && !hasSelection) ||
+    ambiguous ||
+    refused ||
+    unknownCorrection ||
+    (context.awaitingGame && !hasSelection && !wantsGames);
+  const choices = ambiguous ? scope.map((g) => g.id) : context.awaitingGame && !change ? options : [];
+  const prev = priorFocus(context, games);
+  const hint = context.awaitingGame ? null : knownGameId(gameId, games);
+  const profileGame = context.awaitingGame ? null : knownGameId(profile?.playing, games);
+  const soloTitle = choice && dialogueNames(games.find((g) => g.id === choice)).includes(names.tail);
+  const resolvesPending =
+    context.awaitingGame &&
+    hasSelection &&
+    (soloTitle || answerByPosition || (!substantiveGuide && (names.correction || t.split(' ').length <= 7)));
+  return {
+    names,
+    choice,
+    implied,
+    prev,
+    hint,
+    profileGame,
+    unknown,
+    comparison,
+    wantsGames,
+    change,
+    waiting,
+    choices,
+    ambiguous,
+    substantiveGuide,
+    resolvesPending,
+  };
+}
+function needGame(neutral, context, options, q, games, unknown = '') {
+  const choices = options.map((id) => games.find((g) => g.id === id)).filter(Boolean);
+  const wording = unknown
+    ? `По игре «${unknown}» в каталоге пока нет проверенной карточки или гайда. Какую другую игру разбираем?`
+    : choices.length
+      ? `О какой из этих игр речь — ${choices.map((g) => g.title).join(' или ')}? Напиши название или укажи её по порядку.`
+      : 'О какой игре речь? Напиши её название, и продолжим с нужного места.';
+  return {
+    ...neutral,
+    type: 'clarification',
+    activeGameId: null,
+    text: wording,
+    context: {
+      ...context,
+      type: 'clarification',
+      gameId: null,
+      activeGameId: null,
+      awaitingGame: true,
+      gameChoices: choices.map((g) => g.id),
+      pendingGameQuestion: clean(q, 350),
+    },
+  };
+}
 export async function answer({
   message = '',
   history = [],
@@ -1257,7 +1545,7 @@ export async function answer({
   model = globalThis.process?.env?.COMETAPI_MODEL || DEFAULT_MODEL,
   fetchImpl = globalThis.fetch,
 } = {}) {
-  const q = clean(message, 1200),
+  let q = clean(message, 1200),
     t = fold(q);
   games = arr(games).filter((g) => g && typeof g.id === 'string' && typeof g.title === 'string');
   context = context && typeof context === 'object' ? context : {};
@@ -1299,6 +1587,56 @@ export async function answer({
       text: 'Игровой каталог сейчас недоступен. Попробуй ещё раз чуть позже.',
       fallbackReason: 'catalog_unavailable',
     };
+  const topic = topicDecision(q, games, context, mode, gameId, profile);
+  if (topic.waiting) {
+    const pending =
+      topic.ambiguous && topic.substantiveGuide
+        ? q
+        : !topic.change && context.awaitingGame
+          ? context.pendingGameQuestion
+          : '';
+    return needGame(neutral, context, topic.unknown ? [] : topic.choices, pending, games, topic.unknown);
+  }
+  if (topic.comparison) {
+    const selected = topic.names.all.slice(0, 4);
+    const recommendations = selected.map((g) => ({
+      id: g.id,
+      reason: [
+        g.genres?.join(' и '),
+        g.players?.coop ? 'есть кооператив' : g.players?.squadMax > 1 ? 'сетевые матчи' : 'одиночная игра',
+        Number.isFinite(g.hours) ? `около ${rub(g.hours)} ч` : 'длительность не зафиксирована',
+        Number.isFinite(g.priceRub) ? `${rub(g.priceRub)} ₽ по тестовой цене` : 'цена не подтверждена',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    }));
+    return {
+      ...neutral,
+      type: 'recommendations',
+      text: `Сравнение ${selected.map((g) => g.title).join(' и ')} по данным каталога.`,
+      recommendations,
+      sources: makeSources(selected.map((g) => ({ title: g.title, url: g.sourceUrl || g.storeUrl }))),
+      context: {
+        ...context,
+        type: 'recommendations',
+        activeGameId: topic.prev,
+        gameId: topic.prev,
+        previousIds: selected.map((g) => g.id),
+      },
+    };
+  }
+  const resumed = topic.resolvesPending && Boolean(context.pendingGameQuestion);
+  if (resumed) {
+    q = clean(context.pendingGameQuestion, 350);
+    t = fold(q);
+    mode = 'guide';
+  }
+  if (topic.wantsGames && !resumed) mode = 'recommendations';
+  const selectedHint =
+    topic.choice ||
+    topic.implied ||
+    topic.hint ||
+    (topic.wantsGames ? null : topic.prev || topic.profileGame);
   const interpreted = await interpret({
     message: q,
     games,
@@ -1307,7 +1645,7 @@ export async function answer({
     filters,
     context,
     mode,
-    gameId,
+    gameId: selectedHint,
     allowAI,
     apiKey,
     model,
@@ -1318,10 +1656,10 @@ export async function answer({
   const previous = arr(context.previousIds)
     .map((id) => knownGameId(id, games))
     .filter(Boolean);
-  const explicitGames = mentioned(q, games);
-  const ref = actionRef(t, previous);
-  const active = knownGameId(context.activeGameId || context.gameId, games);
-  const profileGame = knownGameId(profile?.playing, games);
+  const explicitGames = topic.names.selected;
+  const ref = context.awaitingGame ? null : actionRef(t, previous);
+  const active = topic.prev,
+    profileGame = topic.profileGame;
   const progress = readProgress(context.progress, games);
   const ongoing = PROGRESS.test(t) || NEXT_STEP.test(t) || FIRST_STEP.test(t) || MEMORY_QUESTION.test(t);
   const constraints = parsedNumbers(q);
@@ -1333,15 +1671,10 @@ export async function answer({
       t.split(' ').length <= 3);
   const shoppingQuestion =
     aspectRefinement ||
-    WANT_GAMES.test(t) ||
+    topic.wantsGames ||
     constraints.budget !== null ||
     constraints.hours !== null ||
     (constraints.players !== null && !WANT_GUIDE.test(t));
-  const topicOwner =
-    !explicitGames.length && WANT_GUIDE.test(t)
-      ? games.filter((g) => arr(g.guides).some((topic) => guideScore(q, topic) >= 12))
-      : [];
-  const impliedGame = topicOwner.length === 1 ? topicOwner[0].id : null;
   const follow =
     !RESET.test(t) &&
     (FOLLOW.test(t) ||
@@ -1357,34 +1690,43 @@ export async function answer({
         !WANT_GAMES.test(t) &&
         Boolean(platforms(q) || constraints.hours || constraints.players)));
   const c = localCriteria(q, profile, filters, context, games, follow, plan);
+  const guideText = WANT_GUIDE.test(t) || ongoing || mode === 'guide';
+  const guidePointer =
+    !topic.wantsGames &&
+    !aspectRefinement &&
+    (mode === 'guide' ||
+      (topic.substantiveGuide && Boolean(topic.choice || topic.implied || active || topic.hint)));
+  const hardwareSearch =
+    /(?:пойд[её]т|пойдут|потянет|игры для (?:моего )?(?:пк|ноутбука)|что запустится)/.test(t) &&
+    !topic.choice;
+  const discovery =
+    !resumed &&
+    (topic.wantsGames || aspectRefinement || (!guidePointer && (shoppingQuestion || hardwareSearch)));
   const target =
-    (/теперь играю|перейдем к|теперь про|лучше про/.test(t) ? explicitGames[0]?.id : null) ||
-    knownGameId(gameId, games) ||
-    explicitGames[0]?.id ||
+    topic.choice ||
+    topic.implied ||
     ref ||
-    impliedGame ||
-    (ongoing ? active : null) ||
-    (WANT_GUIDE.test(t) || ongoing || mode === 'guide' ? active : null) ||
-    knownGameId(plan?.gameId, games) ||
-    (follow || /этой игре|ней|него|этого босса/.test(t)
-      ? active || (previous.length === 1 ? previous[0] : null)
-      : null) ||
-    (WANT_GUIDE.test(t) || ongoing || mode === 'guide' ? profileGame : null);
+    (!discovery ? topic.hint || active || (guideText ? profileGame : null) : null);
   const game = games.find((g) => g.id === target);
   const ctx = {
     criteria: c,
     type: 'recommendations',
     previousIds: previous,
     gameId: target || null,
-    activeGameId: target || active || null,
+    activeGameId: discovery ? active : target || active || null,
+    awaitingGame: discovery ? Boolean(context.awaitingGame) : false,
+    gameChoices: discovery && context.awaitingGame ? topic.choices : [],
+    pendingGameQuestion: discovery && context.awaitingGame ? clean(context.pendingGameQuestion, 350) : '',
     progress,
   };
-  if (
-    SIMILAR.test(t) &&
-    !explicitGames.length &&
-    (ref || /на (?:не[её]|него|эту)|похож(?:ее|ую|ие) игр|похожее|в таком же духе/.test(t))
-  )
-    c.similar = ref || active || c.similar || null;
+  if (SIMILAR.test(t) && !explicitGames.length && !topic.unknown) {
+    const previousSeed = knownGameId(context.criteria?.similar, games);
+    c.similar =
+      ref ||
+      (context.type === 'guide' ? active || previousSeed : previousSeed || active) ||
+      c.similar ||
+      null;
+  }
   const respond = (type, text, fields = {}) => ({
     ...common,
     type,
@@ -1392,19 +1734,58 @@ export async function answer({
     ...fields,
     context: { ...ctx, type, ...fields.context },
   });
+  if (
+    !discovery &&
+    !target &&
+    !(plan?.intent === 'recommend' && /хочу|ищу|сыграть|поиграть|посовету|подбер/.test(t))
+  ) {
+    const pending = guideText && !NEXT_STEP.test(t) && !MEMORY_QUESTION.test(t) ? q : '';
+    return needGame(common, ctx, [], pending, games);
+  }
+  const explicitSubject = Boolean(topic.choice && !discovery);
+  const anchoredTopic = game && arr(game.guides).some((g) => guideScore(topic.names.tail, g) >= 3);
+  const switchOnly =
+    explicitSubject &&
+    !resumed &&
+    !topic.substantiveGuide &&
+    !anchoredTopic &&
+    !PROGRESS.test(t) &&
+    (topic.names.correction || (!/[?]/u.test(q) && !/расскажи|про что|о чем|вышла|дата выхода/.test(t)));
+  if (switchOnly && game) {
+    const saved = progress[game.id];
+    const topics = arr(game.guides)
+      .filter((g) => g.answer && g.sourceUrl)
+      .map((g) => g.topic)
+      .slice(0, 3);
+    const checkpoint = saved?.stage
+      ? ` Ты отмечал: «${saved.stage}».`
+      : saved?.topic
+        ? ` Мы разбирали «${saved.topic}».`
+        : '';
+    if (saved?.topic && !saved.closed && !saved.unverified) topics.unshift('Продолжить');
+    const references = makeSources([{ title: game.title, url: game.sourceUrl || game.storeUrl }]);
+    return respond(
+      'guide',
+      `Разбираем ${game.title}.${checkpoint} Напиши, что происходит в игре или с каким моментом помочь.`,
+      { suggestions: topics, sources: references },
+    );
+  }
   if (plan?.intent === 'unrelated' && !WANT_GUIDE.test(t) && !WANT_GAMES.test(t) && !follow)
     return respond(
       'clarification',
       'Я помогаю подобрать игру или разобраться в прохождении. Напиши, например, «во что поиграть вдвоём?»',
     );
   const guided =
-    mode === 'guide' ||
-    (!aspectRefinement &&
-      !WANT_GAMES.test(t) &&
+    (!discovery && mode === 'guide') ||
+    (!discovery &&
+      !aspectRefinement &&
       (!PLAYED.test(t) || ongoing) &&
       (ongoing ||
         WANT_GUIDE.test(t) ||
+        (topic.substantiveGuide && Boolean(game)) ||
+        Boolean(topic.implied) ||
         plan?.intent === 'guide' ||
+        explicitSubject ||
         (context.type === 'guide' && follow && !shoppingQuestion && !explicitGames.length) ||
         (!shoppingQuestion &&
           plan?.intent !== 'recommend' &&
@@ -1417,7 +1798,9 @@ export async function answer({
         `О какой игре речь? ${previous.length ? `В последней подборке были ${previous.map((id) => games.find((g) => g.id === id)?.title).join(', ')}.` : 'Напиши название и момент, с которым нужна помощь.'}`,
         { context: { type: 'guide' } },
       );
-    return guideResponse({ game, message: q, plan, progress, respond });
+    const guideMessage =
+      topic.names.correction && topic.names.all.length > 1 && !resumed ? topic.names.tail : q;
+    return guideResponse({ game, message: guideMessage, plan, progress, respond });
   }
   if (
     game &&
@@ -1541,7 +1924,7 @@ export async function answer({
       picked.map(({ game }) => ({ title: game.title, url: game.sourceUrl || game.storeUrl })),
     ),
     context: {
-      gameId: picked.length === 1 ? picked[0].game.id : null,
+      gameId: active || null,
       previousIds: recommendations.map((r) => r.id),
     },
   });

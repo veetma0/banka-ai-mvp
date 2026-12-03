@@ -29,13 +29,25 @@ export function poster(g, esc, { rank = false } = {}) {
   return `<img src="${esc(g.image)}" alt="" loading="lazy" decoding="async"><span class="poster-shade"></span><span class="poster-type ${style}" aria-hidden="true">${esc(g.title)}</span>${rank && g.trend?.rank ? `<span class="poster-rank">#${g.trend.rank} Steam</span>` : ''}`;
 }
 function intro(mode) {
-  return `<div class="hub-intro"><div class="hub-art" role="img" aria-label="Фиолетовый робот BANKA в космосе"></div><div class="intro-copy"><span class="kicker"><i class="signal"></i> BANKA / Игровой напарник</span><h1>${mode === 'guide' ? 'Где<br><em>застрял?</em>' : 'Во что<br><em>поиграем?</em>'}</h1><p>${mode === 'guide' ? 'Разберём сложный момент<br>шаг за шагом.' : 'Скажи, что зашло.<br>Подберём следующую игру.'}</p></div></div>`;
+  return `<div class="hub-intro"><div class="hub-art" role="img" aria-label="Прозрачная фиолетовая игровая консоль с лаймовыми глазами на экране"></div><div class="intro-copy"><span class="kicker"><i class="signal"></i> BANKA / Игровой напарник</span><h1>${mode === 'guide' ? 'Где<br><em>застрял?</em>' : 'Во что<br><em>поиграем?</em>'}</h1><p>${mode === 'guide' ? 'Разберём сложный момент<br>шаг за шагом.' : 'Скажи, что зашло.<br>Подберём следующую игру.'}</p></div></div>`;
+}
+function currentGuideGame(state) {
+  const last = state.history.findLast((turn) => turn.role === 'assistant')?.reply;
+  if (hubState.game) return state.games.find((g) => g.id === hubState.game);
+  if (last?.awaitingGame) return null;
+  const id = last && Object.hasOwn(last, 'activeGameId') ? last.activeGameId : state.profile.playing;
+  return state.games.find((g) => g.id === id);
 }
 function assistant(state, esc) {
   const guide = hubState.mode === 'guide';
-  const ordered = [...state.games].sort((a, b) => a.title.localeCompare(b.title, 'ru'));
-  const game = state.games.find((g) => g.id === (hubState.game || state.profile.playing));
-  const buttons = guide ? (game?.guides || []).slice(0, 2).map((x) => ['book', x.topic, x.topic]) : hints;
+  const game = currentGuideGame(state);
+  const studyPrompts = game?.guides?.length
+    ? game.guides.slice(0, 2).map((g) => ['book', g.topic, game.title + ' — ' + g.topic])
+    : [
+        ['book', 'Золотой коготь', 'Как открыть дверь с Золотым когтем в Skyrim?'],
+        ['game', 'Первый босс', 'Как победить Маргита в Elden Ring?'],
+      ];
+  const buttons = guide ? studyPrompts : hints;
   return `<section class="launchpad" aria-label="Игровой помощник">${intro(hubState.mode)}<div class="workbench"><div class="workbench-top"><span class="console-label">${ic('sparkles', 17)} BANKA AI</span>${state.history.length ? '<a href="#chat" class="history-link">Мой диалог ↗</a>' : ''}</div><div class="mode-switch" aria-label="Задача помощника">${[
     ['pick', 'game', 'Подобрать игру'],
     ['guide', 'book', 'Помочь пройти'],
@@ -46,7 +58,7 @@ function assistant(state, esc) {
     )
     .join(
       '',
-    )}</div><form class="desk-form" data-prompt="hub">${guide ? `<label class="game-choice"><span>Что проходишь?</span><select name="gameId" id="hub-game" required><option value="">Выбери игру</option>${ordered.map((g) => `<option value="${esc(g.id)}" ${g.id === game?.id ? 'selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>` : ''}<label class="desk-label" for="hub-question">${guide ? 'На каком моменте нужна помощь?' : 'Во что хочется сыграть?'}</label><div class="desk-input"><textarea id="hub-question" name="message" rows="2" required maxlength="700" placeholder="${guide ? 'Например, я у первого босса. Как пережить вторую фазу?' : 'Например, что-то похожее на Cyberpunk, до 2 000 ₽ для ПК'}">${esc(hubState[hubState.mode])}</textarea><div class="desk-toolbar"><span>${ic(guide ? 'book' : 'sliders', 14)} ${guide ? 'Подсказки с источниками' : 'С учётом профиля'}</span><button class="desk-send">${guide ? 'Спросить' : 'Подобрать'} ${ic('arrow', 17)}</button></div></div></form>${buttons.length ? `<div class="desk-hints">${buttons.map(([icon, title, q]) => `<button data-example="${esc(q)}" title="${esc(q)}">${ic(icon, 13)}${esc(title)}</button>`).join('')}</div>` : ''}</div></section>`;
+    )}</div><form class="desk-form" data-prompt="hub"><label class="desk-label" for="hub-question">${guide ? 'На каком моменте нужна помощь?' : 'Во что хочется сыграть?'}</label><div class="desk-input"><textarea id="hub-question" name="message" rows="2" required maxlength="700" placeholder="${guide ? (game ? 'Например, я уже у двери. Что делать дальше?' : 'Например, как открыть дверь с Золотым когтем в Skyrim?') : 'Например, что-то похожее на Cyberpunk, до 2 000 ₽ для ПК'}">${esc(hubState[hubState.mode])}</textarea><div class="desk-toolbar"><span>${ic(guide ? 'book' : 'sliders', 14)} ${guide ? esc(game?.title || 'Определю игру по вопросу') : 'С учётом профиля'}</span><button class="desk-send">${guide ? 'Спросить' : 'Подобрать'} ${ic('arrow', 17)}</button></div></div></form>${buttons.length ? `<div class="desk-hints">${buttons.map(([icon, title, q]) => `<button data-example="${esc(q)}" title="${esc(q)}">${ic(icon, 13)}${esc(title)}</button>`).join('')}</div>` : ''}</div></section>`;
 }
 const ranked = (state) => state.games.filter((g) => g.trend).sort(trendOrder);
 export function shelfContents(state, card) {
@@ -74,11 +86,43 @@ function offerShelf(state, esc) {
   if (!spotlight.length) return '';
   return `<section class="offer-shelf"><div class="section-head"><h2 class="section-title">С демоскидкой</h2><a class="text-link" href="#offers">Все предложения ${ic('arrow', 15)}</a></div><div class="offer-pair">${spotlight.map((g) => `<article><a class="spotlight-art" href="#game/${esc(g.id)}" aria-label="Открыть ${esc(g.title)}"><img src="${esc(g.image)}" alt="" loading="lazy"></a><div class="spotlight-copy"><h3><a href="#game/${esc(g.id)}">${esc(g.title)}</a></h3>${offerMarkup(g)}<button class="text-link" data-similar="${esc(g.id)}">${ic('layers', 14)} Найти похожие</button></div></article>`).join('')}</div></section>`;
 }
+function actionTiles(playing, esc) {
+  const tiles = [
+    {
+      href: '#discovery',
+      tone: 'discover',
+      title: 'Открытия дня',
+      caption: 'Пять игр на твой вкус',
+      image: '/assets/action-discover.webp',
+    },
+    {
+      tone: 'play',
+      title: 'Моё прохождение',
+      caption: playing?.title || 'Помощь на твоём этапе',
+      image: '/assets/action-play.webp',
+    },
+    {
+      href: '#offers',
+      tone: 'deals',
+      title: 'Витрина скидок',
+      caption: 'Демо-предложения BANKA',
+      image: '/assets/action-deals.webp',
+    },
+  ];
+  return `<section class="moves" aria-label="Быстрые действия">${tiles
+    .map((tile) => {
+      const tag = tile.href ? 'a' : 'button';
+      const target = tile.href ? `href="${tile.href}"` : 'type="button" data-playing-entry';
+      return `<${tag} ${target} class="action-tile action-${tile.tone}"><span class="tile-figure"><img src="${tile.image}" alt="" decoding="async" width="100" height="100"></span><span class="tile-copy"><b>${tile.title}</b><small>${esc(tile.caption)}</small></span><span class="tile-arrow" aria-hidden="true">${ic('arrow', 15)}</span></${tag}>`;
+    })
+    .join('')}</section>`;
+}
 export function homeMarkup(state, esc, card) {
-  const playing = state.games.find((g) => g.id === state.profile.playing);
+  const playing = currentGuideGame(state);
   return (
     assistant(state, esc) +
-    `<section class="moves" aria-label="Быстрые действия"><a href="#discovery"><span class="move-ico violet">${ic('layers', 23)}</span><span><b>Открытия дня</b><small>Пять игр на твой вкус</small></span>${ic('right', 16)}</a><button data-playing-entry><span class="move-ico green">${ic('game', 23)}</span><span><b>${playing ? 'Продолжить прохождение' : 'Моё прохождение'}</b><small>${playing ? esc(playing.title) : 'Выбрать текущую игру'}</small></span>${ic('right', 16)}</button><a href="#offers"><span class="move-ico amber">${ic('tag', 22)}</span><span><b>Витрина скидок</b><small>Демо-предложения BANKA</small></span>${ic('right', 16)}</a></section><section class="editorial"><div class="section-head"><div class="head-copy"><h2 class="section-title">В тренде у игроков</h2></div><a class="text-link" href="#catalog">Каталог ${ic('arrow', 16)}</a></div><div id="trend-shelf">${shelfContents(state, card)}</div><div class="chart-foot">${chartLink} · Срез 03.12.2026</div></section>` +
+    actionTiles(playing, esc) +
+    `<section class="editorial"><div class="section-head"><div class="head-copy"><h2 class="section-title">В тренде у игроков</h2></div><a class="text-link" href="#catalog">Каталог ${ic('arrow', 16)}</a></div><div id="trend-shelf">${shelfContents(state, card)}</div><div class="chart-foot">${chartLink} · Срез 03.12.2026</div></section>` +
     offerShelf(state, esc)
   );
 }

@@ -276,6 +276,7 @@ async function submitChat(query, extra = {}) {
   chatError = '';
   failedRequest = null;
   hubState[hubState.mode] = '';
+  hubState.game = '';
   detailId = null;
   if (modal.open) closeModal();
   setRoute('chat');
@@ -313,7 +314,7 @@ function profilePanel() {
       if (wasDemo !== state.user.isDemo) resetHub();
       else if (JSON.stringify(state.profile) !== prevProfile) {
         invalidateDiscovery(state);
-        hubState.game = state.profile.playing || '';
+        hubState.game = '';
       }
       chatError = '';
       failedRequest = null;
@@ -371,7 +372,7 @@ async function clearChat() {
   }
 }
 function showWorkbench(mode, gameId = '') {
-  if (gameId && getGame(gameId)) hubState.game = gameId;
+  hubState.game = gameId && getGame(gameId) ? gameId : '';
   hubState.mode = mode;
   detailId = null;
   closeModal();
@@ -379,9 +380,7 @@ function showWorkbench(mode, gameId = '') {
   view = 'home';
   redraw();
   requestAnimationFrame(() => {
-    const el =
-      mode === 'guide' && !document.getElementById('hub-game')?.value ? $('#hub-game') : $('#hub-question');
-    el?.focus({ preventScroll: true });
+    $('#hub-question')?.focus({ preventScroll: true });
     root.scrollIntoView({ block: 'start' });
   });
 }
@@ -429,11 +428,17 @@ document.addEventListener('click', (event) => {
     return;
   }
   if (t.hasAttribute('data-playing-entry')) {
-    showWorkbench('guide', state.profile.playing);
+    const last = state.history.findLast((turn) => turn.role === 'assistant')?.reply;
+    if (last?.type === 'guide' && last.activeGameId && !last.awaitingGame) go('chat');
+    else showWorkbench('guide');
     return;
   }
-  if (t.dataset.playGame || t.dataset.chatGuide) {
-    void pinGame(t.dataset.playGame || t.dataset.chatGuide);
+  if (t.dataset.chatGuide) {
+    showWorkbench('guide', t.dataset.chatGuide);
+    return;
+  }
+  if (t.dataset.playGame) {
+    void pinGame(t.dataset.playGame);
     return;
   }
   if (t.dataset.similar) {
@@ -510,13 +515,6 @@ document.addEventListener('input', (e) => {
   } else if (el.id === 'hub-question') hubState[hubState.mode] = el.value;
 });
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'hub-game') {
-    hubState.game = e.target.value;
-    hubState.guide = '';
-    home();
-    $('#hub-question')?.focus({ preventScroll: true });
-    return;
-  }
   if (['genre', 'platform', 'sort'].includes(e.target.id) && e.target.closest('.filters')) {
     filters[e.target.id] = e.target.value;
     drawResults();
@@ -537,7 +535,11 @@ document.addEventListener('submit', (e) => {
     const guide = hubState.mode === 'guide';
     void submitChat(
       input.value,
-      guide ? { mode: 'guide', gameId: f.elements.gameId.value } : { mode: 'recommend' },
+      guide
+        ? hubState.game
+          ? { mode: 'guide', gameId: hubState.game }
+          : { mode: 'guide' }
+        : { mode: 'recommend' },
     );
     return;
   }

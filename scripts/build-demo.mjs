@@ -15,7 +15,9 @@ const readAsset = async (url, mime) => {
 const assets = Object.fromEntries(await Promise.all(games.map(async game => [
   game.image, await readAsset(game.image, 'image/webp')
 ])));
+const actionArt = ['/assets/action-discover.webp','/assets/action-play.webp','/assets/action-deals.webp'];
 const staticAssets = {
+  ...Object.fromEntries(await Promise.all(actionArt.map(async path => [path,await readAsset(path,'image/webp')]))),
   '/assets/hero.webp':await readAsset('/assets/hero.webp','image/webp'),
   '/assets/mark.svg':await readAsset('/assets/mark.svg','image/svg+xml')
 };

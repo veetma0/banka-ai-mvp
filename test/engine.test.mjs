@@ -420,3 +420,125 @@ test('broad city RPG requests cover different play styles and dialogue or build 
   const hades = await offline('Мне зашёл Hades, подбери похожую игру');
   assert.equal(ids(hades)[0], 'binding-of-isaac-rebirth');
 });
+
+test('correction outranks a stale game page, old profile and conflicting model plan, and answers the whole new question', async () => {
+  const initial = await offline('Как открыть дверь с Золотым когтем в Скайриме?');
+  const message = 'Нет, я не про Скайрим, а про Dishonored 2. Что поставить на панелях у кресла Джиндоша?';
+  for (const online of [false, true]) {
+    const r = await answer({
+      message,
+      games,
+      context: initial.context,
+      gameId: 'skyrim-special-edition',
+      mode: 'guide',
+      profile: { playing: 'hades' },
+      allowAI: online,
+      apiKey: 'test',
+      fetchImpl: async () =>
+        Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  intent: 'guide',
+                  gameId: 'skyrim-special-edition',
+                  guide: 'skyrim-special-edition:0',
+                }),
+              },
+            },
+          ],
+        }),
+    });
+    assert.equal(r.type, 'guide');
+    assert.equal(r.context.activeGameId, 'dishonored-2');
+    assert.match(r.text, /Оптика/);
+    assert.match(r.text, /Анатомия/);
+    assert.ok(r.sources.some((s) => s.url === lookup('dishonored-2').guides[0].sourceUrl));
+  }
+  const correction = await offline('откуда из Скайрима? я про Хадес', { context: initial.context });
+  assert.equal(correction.context.activeGameId, 'hades');
+  assert.equal(correction.type, 'guide');
+  const mixed = await offline(
+    'Раньше прошёл Skyrim, а сейчас играю в Cyberpunk 2077. Как собрать билд нетраннера?',
+    { context: initial.context },
+  );
+  assert.equal(mixed.context.activeGameId, 'cyberpunk-2077');
+  assert.match(mixed.text, /Overclock/);
+});
+test('unnamed switch clears focus, suppresses old hints and waits until the player names a game', async () => {
+  let r = await offline('Как победить Маргита?');
+  r = await offline('Теперь у меня другая игра', { context: r.context });
+  assert.equal(r.context.awaitingGame, true);
+  assert.equal(r.context.activeGameId, null);
+  for (const q of ['А как дальше?', 'Я на втором этапе']) {
+    r = await offline(q, {
+      context: r.context,
+      gameId: 'elden-ring',
+      profile: { playing: 'elden-ring' },
+      mode: 'guide',
+    });
+    assert.equal(r.type, 'clarification');
+    assert.equal(r.context.activeGameId, null);
+    assert.equal(r.context.awaitingGame, true);
+  }
+  r = await offline('Теперь в Хадесе', { context: r.context, gameId: 'elden-ring', mode: 'guide' });
+  assert.equal(r.context.awaitingGame, false);
+  assert.equal(r.context.activeGameId, 'hades');
+  r = await offline('Как победить босса в Neon Whale 77?', { context: r.context });
+  assert.equal(r.context.activeGameId, null);
+  assert.match(r.text, /Neon Whale 77/);
+  assert.match(r.text, /нет проверенной/);
+});
+test('ambiguous gameplay asks for the title, remembers the choices and resumes the original question', async () => {
+  let r = await offline('Это Skyrim или Dishonored 2: как пройти Механический особняк?', {
+    gameId: 'hades',
+    profile: { playing: 'hades' },
+  });
+  assert.equal(r.type, 'clarification');
+  assert.deepEqual(r.context.gameChoices, ['skyrim-special-edition', 'dishonored-2']);
+  assert.equal(r.context.activeGameId, null);
+  r = await offline('Во второй', { context: r.context });
+  assert.equal(r.type, 'guide');
+  assert.equal(r.context.activeGameId, 'dishonored-2');
+  assert.match(r.text, /Анатомия/);
+  const family = await offline('Помоги пройти ГТА');
+  assert.equal(family.type, 'clarification');
+  assert.deepEqual(new Set(family.context.gameChoices), new Set(['gta-vi', 'gta-v-enhanced']));
+});
+test('search and comparison preserve the guide subject, while a named new subject or selected result changes it', async () => {
+  const guide = await offline('Что прокачать для первого побега в Хадесе?');
+  const similar = await offline('Подбери игру, похожую на Cyberpunk 2077', {
+    context: guide.context,
+    gameId: 'hades',
+    mode: 'guide',
+  });
+  assert.equal(similar.type, 'recommendations');
+  assert.equal(similar.context.activeGameId, 'hades');
+  const comparison = await offline('Сравни Skyrim и Cyberpunk', { context: similar.context });
+  assert.equal(comparison.type, 'recommendations');
+  assert.equal(comparison.context.activeGameId, 'hades');
+  assert.deepEqual(new Set(ids(comparison)), new Set(['skyrim-special-edition', 'cyberpunk-2077']));
+  const narrower = await offline('Хочу похожую именно городом, до 2000', { context: similar.context });
+  assert.equal(narrower.type, 'recommendations');
+  assert.equal(narrower.context.criteria.similar, 'cyberpunk-2077');
+  const selected = await offline('Как в первой начать карьеру?', { context: narrower.context });
+  assert.equal(selected.context.activeGameId, 'gta-v-enhanced');
+  assert.match(selected.text, /Career Builder/);
+  const topic = await offline('Теперь помоги с Золотым когтем', { context: guide.context });
+  assert.equal(topic.context.activeGameId, 'skyrim-special-edition');
+  assert.match(topic.text, /ладон/);
+});
+test('unclear initial questions ask for the game, partial aliases inside other words do not claim a subject', async () => {
+  const unclear = await offline('Помоги мне, я запутался');
+  assert.equal(unclear.type, 'clarification');
+  assert.match(unclear.text, /название/);
+  for (const q of [
+    'Нужно руководство по hyperrusting',
+    'Помоги пройти испытание в макс2фон',
+    'Подскажи как пройти парадотановую локацию',
+  ]) {
+    const r = await offline(q);
+    assert.equal(r.context.activeGameId, null);
+    assert.equal(r.context.awaitingGame, true);
+  }
+});
