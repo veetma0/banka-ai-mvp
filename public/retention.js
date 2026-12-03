@@ -144,3 +144,27 @@ export function bindReturnCard({ root, card, demo, visits, track, openProfile, o
     root.querySelector('.moves a')?.focus({ preventScroll:true });
   });
 }
+
+// How much the companion knows about the player. Visible progress invites finishing the profile (better picks).
+const meterFields = [
+  ['platform', p => Boolean(p.platform)], ['genres', p => p.genres?.length > 0], ['played', p => p.played?.length > 0],
+  ['budget', p => p.budget != null], ['players', p => p.players != null], ['hours', p => p.hours != null],
+  ['hardware', p => Boolean(p.hardware)],
+];
+export function profileMeter(profile = {}) {
+  const filled = meterFields.filter(([, has]) => has(profile)).length;
+  return { filled, total: meterFields.length, percent: Math.round(filled / meterFields.length * 100) };
+}
+
+// Daily visit streak, kept on this device only. Opening the site on consecutive days extends it.
+export function visitStreak(getStorage = () => window.localStorage, now = () => new Date()) {
+  const key = 'banka.streak.v1';
+  const today = now().toLocaleDateString('sv-SE');
+  const yesterday = new Date(now().getTime() - 864e5).toLocaleDateString('sv-SE');
+  let saved = {};
+  try { saved = JSON.parse(getStorage().getItem(key)) || {}; } catch {}
+  const days = saved.last === today ? Math.max(1, saved.days | 0) : saved.last === yesterday ? (saved.days | 0) + 1 : 1;
+  const fresh = saved.last !== today;
+  try { getStorage().setItem(key, JSON.stringify({ last: today, days, best: Math.max(days, saved.best | 0) })); } catch {}
+  return { days, best: Math.max(days, saved.best | 0), fresh };
+}

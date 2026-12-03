@@ -10,7 +10,8 @@ import { DatabaseSync } from 'node:sqlite';
 // Exercise the real HTTP handler and SQLite ledger without opening a socket or spending API credit.
 test('параллельные вкладки соблюдают общий бюджет, ошибки провайдера сохраняют резерв', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'banka-budget-'));
-  t.after(() => rm(dir, {recursive:true,force:true}));
+  // Windows may still hold the SQLite WAL/SHM files open; a leftover temp folder is harmless.
+  t.after(() => rm(dir, {recursive:true,force:true,maxRetries:5,retryDelay:100}).catch(() => {}));
   const project = fileURLToPath(new URL('../',import.meta.url));
   await mkdir(path.join(dir,'public'));
   for (const file of ['server.mjs','shared.mjs','model-config.mjs','collection-preview.mjs','public/collections.js','public/icons.js','public/index.html']) await copyFile(path.join(project,file),path.join(dir,file));

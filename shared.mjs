@@ -9,8 +9,10 @@ export const fail = (status, message) => { throw new ApiError(status, message); 
 const interfaceEvents = new Set([
   'welcome_view', 'welcome_start', 'welcome_dismiss', 'resume_view', 'resume_click',
   'collection_share', 'collection_open',
+  'streak_view', 'profile_meter_click', 'tab_return',
 ]);
-const gameEvents = new Set(['pay_click', 'game_open', 'pay_demo']);
+// answer_* rate the latest reply; the optional game is the one the reply was about.
+const gameEvents = new Set(['pay_click', 'game_open', 'pay_demo', 'answer_helpful', 'answer_unhelpful']);
 
 export function clientEvent(input, validateGame) {
   const {type, gameId, amount} = input;
