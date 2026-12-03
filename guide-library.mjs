@@ -9,6 +9,7 @@ const sources = {
   apex: ["EA Help · первые матчи", "https://help.ea.com/en/articles/apex-legends/how-to-play/"],
   limbus: ["GameTruth · монеты и столкновения", "https://www.gametruth.com/guides/limbus-company-combat-and-coin-tutorial/"],
   gta: ["Rockstar Support · Career Builder", "https://support.rockstargames.com/articles/1UfYjMN0NnpJcoC5DLZkf4/gta-online-career-builder-overview"],
+  cyberStart: ["PowerPyx · обучение Practice Makes Perfect", "https://www.powerpyx.com/cyberpunk-2077-practice-makes-perfect-walkthrough/"],
   slay: ["Spire Builds · отдых у костра", "https://www.spirebuilds.com/guides/campfire-guide-for-beginners"],
   delta: ["Garena · режим Operations", "https://deltaforce.garena.com/en/news/system/RMDWVM"],
   rdr: ["Red Dead Wiki · Dead Eye", "https://reddead.fandom.com/wiki/Dead_Eye_Targeting"],
@@ -67,6 +68,12 @@ function guide(sourceKey, topic, keywords, ...steps) {
 }
 
 export const guidesById = {
+  'cyberpunk-2077': [
+    { ...guide('cyberStart', 'Как начать игру и пройти обучение у Джеки', 'новичку|с чего начать|только начал|первое задание|стартовое обучение|обучение у Джеки|Practice Makes Perfect',
+      'После вступления Джеки предложит потренироваться. Выбери обучение, чтобы освоить стрельбу и взлом перед заданием.',
+      'В первом модуле возьми пистолет и стреляй по мишеням. Во втором открой сканер, наведи его на телевизор и запусти отвлечение врагов.',
+      'После двух модулей можно выйти через дверь и вернуться к заданию. Если хочешь ещё потренироваться, останься в симуляции для уроков скрытности и ближнего боя.'), beginner: true },
+  ],
   'dota-2': [
     guide('dota', 'Как подобрать предметы и способности для героя', 'сборка|билд|какие предметы|что покупать|прокачка героя|руководство',
       'Открой список руководств для выбранного героя и подключи подходящую сборку. Проверь, на какую роль она рассчитана.',

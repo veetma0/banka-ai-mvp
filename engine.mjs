@@ -4,6 +4,7 @@ import { DEFAULT_MODEL } from './model-config.mjs';
 const ENDPOINT = 'https://api.cometapi.com/v1/chat/completions';
 const MAX_PROMPT_BYTES = 8000;
 const MAX_OUTPUT = 330;
+const MAX_SHOWN_GAMES = 256;
 const utf8 = new TextEncoder();
 const ZERO_USAGE = { input: 0, output: 0 };
 const clean = (value, limit = 160) => (typeof value === 'string' ? value.trim().slice(0, limit) : '');
@@ -58,7 +59,19 @@ function matchesInterest(game, value) {
 const NICKNAMES = {
   'gta-vi': ['гта', 'gta'],
   'gta-v-enhanced': ['гта', 'gta'],
-  'counter-strike-2': ['контра', 'кс', 'ксочка', 'ксго', 'кс го', 'csgo', 'cs go', 'кс два', 'контрстрайк'],
+  'counter-strike-2': [
+    'контра',
+    'кс',
+    'ксочка',
+    'ксго',
+    'кс го',
+    'csgo',
+    'cs go',
+    'кс два',
+    'контрстрайк',
+    'кантер страйк',
+    'каэс',
+  ],
   'dota-2': ['дотан', 'доточка'],
   'skyrim-special-edition': ['тес5', 'скайримка'],
   'elden-ring': ['элда', 'элден ринга'],
@@ -97,6 +110,30 @@ function dialogueNames(game) {
   aliasCache.set(game, result);
   return result;
 }
+function oneTypo(a, b) {
+  if (Math.abs(a.length - b.length) > 1 || a.match(/\d+/g)?.join(' ') !== b.match(/\d+/g)?.join(' '))
+    return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (i === a.length && i === b.length) return true;
+  if (a.length !== b.length)
+    return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  return (
+    a.slice(i + 1) === b.slice(i + 1) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2))
+  );
+}
+function approximateTitle(slot, games) {
+  const phrase = fold(slot);
+  if (phrase.length < 6 || phrase.length > 55) return null;
+  const candidates = games.filter((g) =>
+    dialogueNames(g).some(
+      (alias) =>
+        alias.length >= 6 && alias.split(' ').length === phrase.split(' ').length && oneTypo(phrase, alias),
+    ),
+  );
+  return candidates.length === 1 ? candidates[0] : null;
+}
 function mentionHits(text, games) {
   const padded = ` ${fold(text)} `,
     hits = [];
@@ -118,6 +155,16 @@ function mentionHits(text, games) {
         hits.push({ game, start, end, alias });
       }
     }
+  if (!hits.length) {
+    // Approximate only a complete title slot. Bosses, inventory items and arbitrary substrings cannot select games.
+    const normalized = padded.trim();
+    const slot = normalized.match(
+      /(?:^| )(?:играю в|играем в|в игре|начать в|похож[а-я]* на|по типу|типо|типа|вместо|что как|про игру) (.+)$/u,
+    )?.[1];
+    const game = slot && approximateTitle(slot, games);
+    if (game)
+      hits.push({ game, alias: slot, start: normalized.length - slot.length, end: normalized.length });
+  }
   const kept = [];
   for (const hit of hits.sort((a, b) => b.alias.length - a.alias.length)) {
     if (
@@ -212,7 +259,9 @@ function parsedNumbers(text) {
   const money =
     t.match(
       /(?:до|бюджет(?:ом)?|максимум|дешевле|не дороже|в пределах|не больше)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(тыс[а-я]*|[кk](?![\p{L}\p{N}]))?(?![\d.,])(?!\s*(?:час|ч(?![\p{L}])|игрок|человек|гб|gb|вечер|минут|fps|фпс|лет|дня|дней))/u,
-    ) || t.match(/(\d+(?:[.,]\d+)?)\s*(тыс\w*|[кk])?\s*(?:₽|руб|р\.)/u);
+    ) ||
+    t.match(/(\d+(?:[.,]\d+)?)\s*(тыс[а-я]*|[кk])?\s*(?:₽|руб|р(?![\p{L}\p{N}]))/u) ||
+    t.match(/рубл[а-я]*\s+(?:за|до)\s+(\d+(?:[.,]\d+)?)\s*(тыс[а-я]*|[кk](?![\p{L}\p{N}]))?/u);
   const duration = t.match(
     /(?:до|за|на|меньше|максимум|не больше|короче)?\s*(\d+(?:[.,]\d+)?)\s*(?:час|ч(?![\p{L}])|hours?)/u,
   );
@@ -250,13 +299,23 @@ const WANT_GAMES =
   /какие игры|игры с (?:хорош|сильн|открыт)|подбер|подобра|подбор|посоветуй (?:мне )?игр|что поигра|что игра|во что|похож|игр[уыа] (?:на|до|про|для)|рекоменд|посоветуй (?:мне )?(?:что|во что)|хочу.{0,30}(?:игр|поигра)|что.?нибудь|альтернатив/;
 const SIMILAR =
   /похож|подобн|в духе|в стиле|наподобие|по типу|типа |типо |вроде|аналог|(?:что|че|чо)(?: то| нибудь| нить| нибудь такое) как |(?:шутер|шутан|игр[ау]|игрушк[ау]) как |если (?:понравил|люблю|заш[её]л)/;
+function wantsSimilar(t, targets) {
+  if (!targets.length && /если (?:люблю|понравил|зашел)/.test(t) && interestKeys(t).length) return false;
+  if (SIMILAR.test(t)) return true;
+  const slot = t.match(
+    /^(?:(?:а|ну) )?(?:(?:что|че|чо) как|хочу как|(?:что то |что нибудь |можно )?(?:новое |другое )?вместо) (.+)$/u,
+  )?.[1];
+  return Boolean(
+    slot && targets.some((game) => dialogueNames(game).includes(slot) || approximateTitle(slot, [game])),
+  );
+}
 const FREE_PRICE =
   /бесплатн|(?:^| )(?:free to play|f2p|фритуплей|без оплаты|за (?:ноль|0)|нулевой бюджет|на халяву)(?: |$)/;
 const CHEAPER = /(?:^| )(?:по)?дешевле(?: |$)|(?:^| )менее дорог/;
 const CHEAPEST =
   /сам[а-я]* (?:дешев|недорог|доступн)|наиболее (?:дешев|доступн)|по возрастанию цены|сначала дешев|(?:^| )(?:бюджетн|недорог|дешев[а-я]+)/;
 const MORE_GAMES =
-  /другие (?:бесплатные |подходящие )?(?:вариант|игры)|(?:давай|покажи|хочу) другие(?: |$)|что то другое|(?:^| )еще(?: что(?: то| нибудь)?| вариант[а-я]*| игр[а-я]*)?$/;
+  /другие (?:бесплатные |подходящие )?(?:вариант|игры)|следующ(?:ие (?:игры|варианты)|ая тройка)|(?:давай|покажи|хочу) другие(?: |$)|что то другое|(?:^| )еще(?: что(?: то| нибудь)?| вариант[а-я]*| игр[а-я]*)?$/;
 const SESSION_TIME = /сегодня вечером|(?:^| )(?:на вечер|вечером|пару каток|одну катку|на часок)(?: |$)/;
 const PLAYED =
   /(?:уже )?(?:про[шй][её]л|прошла|прошли|проходил|закончил|поиграл|играл в|играла в|пройд[её]н)/;
@@ -301,6 +360,25 @@ function overlay(base, addition) {
   for (const [k, v] of Object.entries(addition))
     if (v !== null && v !== undefined && v !== '' && (!Array.isArray(v) || v.length)) result[k] = v;
   return result;
+}
+function selectionKey(c) {
+  // Soft model rankings may vary between pages. Only the player's selection criteria start another pool.
+  return JSON.stringify([
+    c.platform,
+    c.budget,
+    c.priceBelow,
+    c.hours,
+    c.players,
+    c.hardware,
+    c.similar,
+    c.sort,
+    c.genreMode,
+    c.partyStyle,
+    Boolean(c.local),
+    Boolean(c.online),
+    Boolean(c.evening),
+    ...[c.genres, c.avoid, c.focus, c.exclude].map((values) => [...values].sort()),
+  ]);
 }
 function actionRef(t, previous) {
   t = t.replaceAll('в первую очередь', '');
@@ -459,7 +537,7 @@ function localCriteria(message, profile, filters, prior, games, isFollow, plan) 
   c.genres = c.genres.filter((g) => !avoid.has(g));
   c.focus = c.focus.filter((g) => !avoid.has(g) && !interestKeys(g).some((i) => avoid.has(i)));
   const expandedGenres = /(?:^| )не только(?: |$)/.test(t);
-  const positiveInterests = interestKeys(positiveText);
+  const positiveInterests = interestKeys(positiveText).filter((key) => !avoid.has(key));
   if (expandedGenres) {
     c.interests = unique([...c.interests, ...positiveInterests]);
     c.genres = c.genres.filter((g) => !positiveInterests.includes(g));
@@ -493,8 +571,9 @@ function localCriteria(message, profile, filters, prior, games, isFollow, plan) 
     const fromModel = constraintCues[field] ? number(plan?.[field], max) : null;
     if (constraints[field] !== null || fromModel !== null) c[field] = constraints[field] ?? fromModel;
   }
+  const explicitStrictPrice = /(?:^| )дешевле (?:чем )?\d/.test(t);
   if (constraints.budget !== null)
-    c.priceBelow = CHEAPER.test(t) && !FREE_PRICE.test(t) ? constraints.budget : null;
+    c.priceBelow = explicitStrictPrice && !FREE_PRICE.test(t) ? constraints.budget : null;
   if (
     /любая длительность|любой длины|(?:часы|длительность|время) (?:неважн|не важн)|без ограничения по времени/.test(
       t,
@@ -525,7 +604,7 @@ function localCriteria(message, profile, filters, prior, games, isFollow, plan) 
   c.interests = unique([...c.interests, ...aiInterests]).filter((i) => !c.avoid.includes(i));
   if (PLAYED.test(t)) c.exclude = unique([...c.exclude, ...targets.map((g) => g.id)]);
   if (
-    SIMILAR.test(t) ||
+    wantsSimilar(t, targets) ||
     (targets.length &&
       /люблю|обожаю|понравил|заш[её]л/.test(t) &&
       !/не люблю|не понравил/.test(t) &&
@@ -537,7 +616,7 @@ function localCriteria(message, profile, filters, prior, games, isFollow, plan) 
     const priorPrices = arr(prior?.previousIds)
       .map((id) => games.find((g) => g.id === id)?.priceRub)
       .filter(Number.isFinite);
-    if (CHEAPER.test(t) && isFollow && constraints.budget === null && priorPrices.length) {
+    if (CHEAPER.test(t) && !explicitStrictPrice && !FREE_PRICE.test(t) && isFollow && priorPrices.length) {
       const reference =
         prior.criteria?.sort === 'price' ? Math.min(...priorPrices) : Math.max(...priorPrices);
       c.priceBelow = c.priceBelow == null ? reference : Math.min(c.priceBelow, reference);
@@ -724,6 +803,8 @@ function similarityIndex(seed, games, criteria = {}) {
     seed.players?.min > 1 && seedFeatures.has('кооперативные головоломки') && criteria.players !== 1;
   const calmFarm =
     seedFeatures.has('управление фермой') && seedTags.some((t) => /спокойн|уют|без спешк/.test(t));
+  const craftingSandbox =
+    seedFeatures.has('крафт') && seedFeatures.has('строительство') && seedTags.includes('песочница');
   const tacticalMatch = seedFeatures.has('командная тактика') && seedTags.includes('командный pvp');
   for (const { game, features } of all) {
     const shared = [...features]
@@ -742,9 +823,15 @@ function similarityIndex(seed, games, criteria = {}) {
     const distinctive = [...features]
       .filter(([label, weight]) => !seedFeatures.has(label) && weight >= 2.1)
       .sort((a, b) => b[1] - a[1]);
-    const pvpOnly =
-      game.players?.coop === false && game.players?.squadMax > 1 && !facets(game).includes('сюжет');
     const tags = facets(game);
+    const pvpOnly =
+      !tags.includes('сюжет') &&
+      ((game.players?.coop === false && game.players?.squadMax > 1) ||
+        tags.includes('асимметричный мультиплеер'));
+    const sandboxFit =
+      !craftingSandbox ||
+      criteria.focus?.length ||
+      ['крафт', 'строительство', 'управление фермой', 'выживание'].some((key) => features.has(key));
     const teamShooter =
       features.has('стрельба') && tags.some((tag) => /pvp|соревноват|королевская битва/.test(tag));
     const sameTeamSize =
@@ -773,6 +860,7 @@ function similarityIndex(seed, games, criteria = {}) {
       (!calmFarm || farmFit) &&
       (!sharedScreen || game.players?.coop) &&
       (!tacticalMatch || teamShooter) &&
+      sandboxFit &&
       (!anchor || features.has(anchor)) &&
       !(soloStory && pvpOnly);
     const worldFit = firstPersonRpg
@@ -1147,6 +1235,13 @@ function forGuide(message, game, plan) {
       fold(message),
     );
   if (freshPatch) return null;
+  // In a qualified question, the object after “с чего начать” distinguishes a build, hardware issue or encounter.
+  message = fold(message)
+    .replace(
+      /(?:^| )(?:с чего (?:лучше )?(?:начать|начинать)|как (?:лучше )?начать(?: играть)?|(?:советы |совет )?(?:для )?новичк[а-я]*)(?= |$)/gu,
+      ' ',
+    )
+    .trim();
   const guides = arr(game.guides);
   const ranked = guides
     .map((guide, i) => ({ guide, i, score: guideScore(message, guide) }))
@@ -1159,7 +1254,8 @@ function forGuide(message, game, plan) {
     );
   if (plan?.intent === 'guide' && typeof plan.guide === 'string') {
     const i = guides.findIndex((g, k) => `${game.id}:${k}` === plan.guide);
-    if (i >= 0 && !specific) {
+    const strongLocal = ranked[0]?.score >= 5 && ranked[0].score > (ranked[1]?.score || 0);
+    if (i >= 0 && !specific && (!strongLocal || ranked[0].i === i)) {
       const target = guides[i];
       const catalogueWords = words([target.topic, target.answer, ...arr(target.keywords)].join(' '));
       const gameWords = new Set(names(game).flatMap(words));
@@ -1302,7 +1398,9 @@ function guideResponse({ game, message, plan, progress, respond }) {
           month: 'long',
           year: 'numeric',
           timeZone: 'UTC',
-        }).format(new Date(game.releaseDate + 'T12:00:00Z')).replace(/ г\.$/u, ' года')
+        })
+          .format(new Date(game.releaseDate + 'T12:00:00Z'))
+          .replace(/ г\.$/u, ' года')
       : game.releaseYear
         ? `в ${game.releaseYear} году`
         : 'позднее';
@@ -1324,9 +1422,18 @@ function guideResponse({ game, message, plan, progress, respond }) {
     return reply(`Играем в ${game.title}. ${summary}`, {});
   }
   const done = Boolean(stage && CLEARED.test(fold(stage)));
-  const beginner = beginnerQuestion(t);
-  const introductoryGuide = all.find((g) => g.beginner === true);
-  const matched = (beginner && introductoryGuide) || forGuide(message, game, plan);
+  const beginner = asksForIntroduction(t, game);
+  const exactTopic = all.find((g) => fold(g.topic) === t);
+  const matched =
+    exactTopic ||
+    (beginner
+      ? all.find((g) => g.beginner === true) ||
+        all.find(
+          (g) =>
+            /в начале игры|первые шаги|перв[а-я]* (?:весну|побега|день)|основы игры/.test(fold(g.topic)) &&
+            arr(g.keywords).some((key) => /нович|начинающ|с чего начать/.test(fold(key))),
+        )
+      : forGuide(message, game, plan));
   const newTopic = Boolean(
     matched && old && matched.topic !== old.topic && guideScore(message, matched) >= 5,
   );
@@ -1369,15 +1476,21 @@ function guideResponse({ game, message, plan, progress, respond }) {
       { suggestions: recommendations(old) },
     );
   }
-  let guide = matched;
-  if (!guide && beginner)
-    guide = all.find((g) =>
-      /для нович|для начинающ|первые шаги|с чего начат|основы игры/.test(fold(g.topic)),
-    );
+  const guide = matched;
   if (!guide && beginner && game.summary)
     return reply(
-      `${game.title}. ${game.summary} С чем помочь сначала — освоить основные механики или разобрать конкретный момент?`,
-      {},
+      `${game.title}. ${game.summary} ${all.length ? 'Выбери тему ниже или напиши свой вопрос.' : 'Какой момент игры разобрать подробнее?'}`,
+      { topic: '', step: 0, closed: false, unverified: false },
+      {
+        suggestions: [...all]
+          .sort(
+            (a, b) =>
+              Number(/fps|фпс|график|настройк/i.test(a.topic)) -
+              Number(/fps|фпс|график|настройк/i.test(b.topic)),
+          )
+          .slice(0, 3)
+          .map((g) => g.topic),
+      },
     );
   // Elliptical details such as “а когда он с молотом?” can be cited from the last verified guide.
   if (
@@ -1471,6 +1584,9 @@ const exclusionNames = {
   диалоги: 'диалогов',
 };
 function summaryOf(c) {
+  const excluded = c.avoid.filter(
+    (key) => !interestKeys(key).some((genre) => genre !== key && c.avoid.includes(genre)),
+  );
   return [
     c.platform,
     c.players === 2 ? 'вдвоём' : c.players > 2 ? partySize(c.players) : c.players === 1 ? 'соло' : null,
@@ -1479,9 +1595,9 @@ function summaryOf(c) {
     c.priceBelow != null ? `дешевле ${rub(c.priceBelow)} ₽` : null,
     c.hours !== null ? `до ${rub(c.hours)} ч` : null,
     ...c.genres,
-    c.avoid.length
+    excluded.length
       ? 'без ' +
-        new Intl.ListFormat('ru-RU').format(c.avoid.map((i) => exclusionNames[i] || `элемента «${i}»`))
+        new Intl.ListFormat('ru-RU').format(excluded.map((i) => exclusionNames[i] || `элемента «${i}»`))
       : null,
   ]
     .filter(Boolean)
@@ -1489,13 +1605,31 @@ function summaryOf(c) {
 }
 function beginnerQuestion(text) {
   if (
-    /босс|маргит|патч|верси|квест|задани|мисси|билд|класс|предмет|оружи|прокач|настро|график|в кооп|за |на [а-я]+ (?:уровне|позиции)|в паре|с друг|против|режим|рейтинг/.test(
+    /босс|маргит|патч|верси|квест|задани|мисси|билд|класс|предмет|оружи|прокач|настро|график|fps|фпс|фриз|тормоз|в кооп|за |на [а-я]+ (?:уровне|позиции)|в паре|с друг|против|режим|рейтинг/.test(
       text,
     )
   )
     return false;
-  return /(?:^| )(?:как (?:вообще |тут |здесь )?(?:играть|начать)|с чего начат|для новичк|я новичок|первый раз играю|объясни (?:основы|механику)|как освоиться)(?: |$)/.test(
+  return /(?:^| )(?:как (?:вообще |тут |здесь )?(?:играть|начать)|с чего (?:лучше )?(?:начать|начинать)|(?:для )?новичк[а-я]*|я новичок|первый раз играю|первые шаги|объясни (?:основы|механику)|как освоиться)(?: |$)/.test(
     text,
+  );
+}
+const introductionWords = new Set(
+  (
+    'а ну только вот я мы мне у меня ты в во по для про с как чего что че чо это эту этот тут здесь вообще ' +
+    'начать начинать начал начала начинаю начать играть играю игра игре игру разобрать объясни основы механику помоги подскажи ' +
+    'пожалуйста первый первые раз впервые шаги освоиться лучше посоветуй советы совет посоветуешь можно делать совсем говно'
+  ).split(' '),
+);
+function asksForIntroduction(text, game) {
+  let rest = text;
+  for (const hit of mentionHits(text, [game]).reverse())
+    rest = rest.slice(0, hit.start) + ' ' + rest.slice(hit.end);
+  const normalized = fold(rest);
+  // “Как начать” can also introduce a specific task. A named objective must go through the ordinary guide matcher.
+  return (
+    beginnerQuestion(normalized) &&
+    normalized.split(' ').every((word) => introductionWords.has(word) || /^(?:нович|начинающ)/.test(word))
   );
 }
 function noResults(c, games) {
@@ -1601,7 +1735,7 @@ function unknownTitle(message, games) {
   ).at(-1)?.[1];
   const latin = Array.from(
     message.matchAll(
-      /(?:^|\s)(?:в(?: игре)?|про|похож[а-я]* на|переш[её]л на)\s+([A-Za-z][A-Za-z0-9:'’&-]*(?:\s+(?:[A-Za-z][A-Za-z0-9:'’&-]*|[0-9]+)){0,7})/giu,
+      /(?:^|\s)(?:в(?: игре)?|про|похож[а-я]* на|переш[её]л на)\s+([A-Za-z][A-Za-z0-9:'’&-]*(?:\s+(?:[A-Za-z][A-Za-z0-9:'’&-]*|[0-9]+|&)){0,12})/giu,
     ),
   ).at(-1)?.[1];
   const declared = message.match(
@@ -1631,7 +1765,7 @@ function unknownTitle(message, games) {
     )
   )
     return '';
-  if (distinctiveGuideOwner(raw, games)) return '';
+  if (approximateTitle(raw, games) || distinctiveGuideOwner(raw, games)) return '';
   return raw;
 }
 function topicDecision(message, games, context, mode, gameId, profile) {
@@ -1645,6 +1779,7 @@ function topicDecision(message, games, context, mode, gameId, profile) {
     /под(?:обра|бер)[а-я]* (?:для [а-я]+ |мне |лучши[а-я]* |нужны[а-я]* )?(?:предмет|билд|сборк|экипиров|оружи|способност|перки|класс|колод|команду|настройк)/.test(
       t,
     );
+  const similar = wantsSimilar(t, names.selected);
   const hasSelectionThread =
     context.type === 'recommendations' ||
     (context.type === 'clarification' && !context.awaitingGame && context.previousIds?.length);
@@ -1672,7 +1807,8 @@ function topicDecision(message, games, context, mode, gameId, profile) {
         numeric.hours !== null ||
         numeric.players !== null ||
         platforms(t) ||
-        (interestKeys(t).length && (FOLLOW.test(t) || /не (?:хочу|люб|нрав)|не только|исключи/.test(t))) ||
+        ((interestKeys(t).length || requestedAspects(t).length) &&
+          (FOLLOW.test(t) || /не (?:хочу|люб|нрав)|не только|исключи/.test(t))) ||
         /^(?:(?:а |лучше |только |давай )+)?(?:по сети|онлайн|на диване|на одном экране|за одним|покороче|короче|локальн|без ограничени|любой бюджет|любая платформ|любой жанр)/.test(
           t,
         )),
@@ -1682,7 +1818,7 @@ function topicDecision(message, games, context, mode, gameId, profile) {
     mode === 'guide' &&
     games.find((g) => g.id === gameId)?.guides?.some((g) => fold(g.topic) === t);
   const clearlyDiscover =
-    /подбер[а-я]* (?:мне )?(?:игр|что)|подборк|во что (?:сыграть|поиграть)|порекомендуй (?:игр|что)|посоветуй (?:мне )?(?:что|во что|какую игру)/.test(
+    /подбер[а-я]* (?:мне )?(?:игр|что)|подборк|во что (?:сыграть|поиграть)|порекомендуй (?:игр|что)|посоветуй (?:мне )?(?:что|во что|какую игру)|(?:хочу|ищу|хотим) (?:[а-я]+ ){0,3}игр[уы](?: |$)/.test(
       t,
     );
   const wantsGames =
@@ -1690,7 +1826,7 @@ function topicDecision(message, games, context, mode, gameId, profile) {
     (comparison ||
       freshPlay ||
       refinement ||
-      SIMILAR.test(t) ||
+      similar ||
       (!gear && (clearlyDiscover || (!names.correction && WANT_GAMES.test(t)))));
   const unknown = unknownTitle(message, games);
   const change = OTHER_GAME.test(t) && !wantsGames;
@@ -1745,6 +1881,7 @@ function topicDecision(message, games, context, mode, gameId, profile) {
     profileGame,
     unknown,
     comparison,
+    similar,
     refinement,
     freshPlay,
     wantsGames,
@@ -1840,8 +1977,63 @@ export async function answer({
     .map((id) => knownGameId(id, games))
     .filter(Boolean);
   const ref = context.awaitingGame ? null : actionRef(t, previous);
+  if (
+    !context.awaitingGame &&
+    previous.length &&
+    !ref &&
+    !topic.names.all.length &&
+    actionRef(t, [1, 2, 3])
+  ) {
+    const list = previous.map((id) => games.find((g) => g.id === id).title);
+    return {
+      ...neutral,
+      type: 'clarification',
+      text: `На последней странице были только эти игры: ${list.join(', ')}. Какую разобрать?`,
+      suggestions: list,
+      context: { ...context, type: 'clarification' },
+    };
+  }
+  const askingWhichCostsLess =
+    /из (?:них|этих|предложенных|подборки)|(?:какая|какой|что) (?:игра |вариант )?(?:сам[а-я]* дешев|дешевле)(?: |$)/.test(
+      t,
+    ) &&
+    (CHEAPER.test(t) || CHEAPEST.test(t)) &&
+    !/(?:еще|еще что то|варианты|поищи) (?:по)?дешевле/.test(t);
+  if (
+    previous.length &&
+    askingWhichCostsLess &&
+    !topic.names.all.length &&
+    parsedNumbers(q).budget === null
+  ) {
+    const priced = previous
+      .map((id) => games.find((g) => g.id === id))
+      .filter((g) => Number.isFinite(g.priceRub));
+    const minimum = Math.min(...priced.map((g) => g.priceRub));
+    const cheapest = priced.filter((g) => g.priceRub === minimum);
+    const titles = new Intl.ListFormat('ru-RU').format(cheapest.map((g) => g.title));
+    const text = !cheapest.length
+      ? 'Цены показанных игр в каталоге пока не подтверждены.'
+      : minimum === 0
+        ? `Бесплатный вход в ${titles}.`
+        : `Из вариантов с известной ценой дешевле всего ${titles} — ${rub(minimum)} ₽ по демонстрационной цене.`;
+    return {
+      ...neutral,
+      type: 'recommendations',
+      text,
+      recommendations: cheapest.map((g) => ({
+        id: g.id,
+        reason: minimum === 0 ? 'Бесплатный вход.' : `Демонстрационная цена — ${rub(minimum)} ₽.`,
+      })),
+      sources: makeSources(cheapest.map((g) => ({ title: g.title, url: g.storeUrl || g.sourceUrl }))),
+      context: {
+        ...context,
+        type: 'recommendations',
+        previousIds: cheapest.length ? cheapest.map((g) => g.id) : previous,
+      },
+    };
+  }
   const priceQuery =
-    /(?:сколько (?:она |он |оно |они |это |игра |сама |сам )?(?:стоит|стоят)|какая (?:у (?:нее|него) )?цена|(?:а )?по какой цене|что (?:у нее |у него )?по цене)/.test(
+    /(?:сколько (?:она |он |оно |они |это |игра |сама |сам )?(?:стоит|стоят)|какая (?:у (?:нее|него) )?цена|(?:а )?по какой цене|что (?:у нее |у него )?по цене|(?:^| )почем(?: |$))/.test(
       t,
     ) && !/(?:предмет|скин|оружи|камн|экипиров|брон|внутри игр|покупк[аи] в игр)/.test(t);
   const pendingPrice = arr(context.priceChoices).filter((id) => previous.includes(id));
@@ -1934,6 +2126,8 @@ export async function answer({
         activeGameId: topic.prev,
         gameId: topic.prev,
         previousIds: selected.map((g) => g.id),
+        shownIds: selected.map((g) => g.id),
+        selectionKey: null,
       },
     };
   }
@@ -1956,7 +2150,7 @@ export async function answer({
     topic.wantsGames &&
     !topic.refinement &&
     ((topic.freshPlay && !FOLLOW.test(t)) ||
-      (SIMILAR.test(t) && topic.choice && topic.choice !== context.criteria?.similar));
+      (topic.similar && topic.choice && topic.choice !== context.criteria?.similar));
   const interpreted = await interpret({
     message: q,
     games,
@@ -2031,6 +2225,8 @@ export async function answer({
     criteria: c,
     type: 'recommendations',
     previousIds: previous,
+    shownIds: arr(context.shownIds).slice(0, MAX_SHOWN_GAMES),
+    selectionKey: typeof context.selectionKey === 'string' ? context.selectionKey : null,
     gameId: target || null,
     activeGameId: discovery ? active : target || active || null,
     awaitingGame: discovery ? Boolean(context.awaitingGame) : false,
@@ -2038,7 +2234,7 @@ export async function answer({
     pendingGameQuestion: discovery && context.awaitingGame ? clean(context.pendingGameQuestion, 350) : '',
     progress,
   };
-  if (SIMILAR.test(t) && !explicitGames.length && !topic.unknown) {
+  if (topic.similar && !explicitGames.length && !topic.unknown) {
     const previousSeed = knownGameId(context.criteria?.similar, games);
     c.similar =
       ref ||
@@ -2054,6 +2250,21 @@ export async function answer({
     context: { ...ctx, type, ...fields.context },
   });
   if (
+    ref &&
+    game &&
+    !discovery &&
+    /^(?:(?:а |про |беру |давай |хочу |расскажи про )+)?(?:перв[а-я]*|втор[а-я]*|трет[а-я]*|номер [123])(?: (?:игр[а-я]*|вариант[а-я]*))?$/.test(
+      t,
+    )
+  )
+    return respond('guide', `${game.title}. ${game.summary} Что разобрать подробнее?`, {
+      sources: makeSources([{ title: game.title, url: game.sourceUrl || game.storeUrl }]),
+      suggestions: arr(game.guides)
+        .slice(0, 3)
+        .map((g) => g.topic),
+      context: { activeGameId: game.id, gameId: game.id },
+    });
+  if (
     !discovery &&
     !target &&
     !(plan?.intent === 'recommend' && /хочу|ищу|сыграть|поиграть|посовету|подбер/.test(t))
@@ -2066,7 +2277,11 @@ export async function answer({
   const declaredTitle = t.match(
     /^(?:(?:я|мы) )?(?:(?:сейчас|теперь|пока) )?(?:играю в|играем в|прохожу|проходим|начал[аи]? играть в) (.+)$/u,
   )?.[1];
-  const justPlaying = explicitSubject && game && declaredTitle && dialogueNames(game).includes(declaredTitle);
+  const justPlaying =
+    explicitSubject &&
+    game &&
+    declaredTitle &&
+    (dialogueNames(game).includes(declaredTitle) || approximateTitle(declaredTitle, games)?.id === game.id);
   const switchOnly =
     explicitSubject &&
     !resumed &&
@@ -2176,7 +2391,7 @@ export async function answer({
       { sources: makeSources([{ title: game.sourceTitle || game.title, url: game.sourceUrl }]) },
     );
   }
-  if (SIMILAR.test(t) && !c.similar && !/как в (?:выходные|прошлый раз)/.test(t))
+  if (topic.similar && !c.similar && !/как в (?:выходные|прошлый раз)/.test(t))
     return respond(
       'clarification',
       'Не нашёл эту игру среди проверенных карточек. Назови любимую механику или жанр, и я составлю подборку по ним.',
@@ -2187,6 +2402,17 @@ export async function answer({
     previous.length &&
     !CHEAPER.test(t) &&
     !/еще (?:по)?короче/.test(t);
+  const key = selectionKey(c);
+  const sameSelection = key === context.selectionKey;
+  const validIds = new Set(games.map((game) => game.id));
+  const seen = new Set(
+    requestedMore && !freshSelection && !RESET.test(t)
+      ? unique([...previous, ...(sameSelection ? ctx.shownIds : [])].filter((id) => validIds.has(id))).slice(
+          0,
+          MAX_SHOWN_GAMES,
+        )
+      : [],
+  );
   const ranked = arr(plan?.ranked).filter((id) => games.some((g) => g.id === id));
   const affinities = similarityIndex(similar, games, c);
   const subset =
@@ -2195,12 +2421,20 @@ export async function answer({
       : /из (?:них|этой подборки|этих)/.test(t) && previous.length
         ? new Set(previous)
         : null;
-  const candidates = games
-    .filter(
-      (g) => (!subset || subset.has(g.id)) && eligible(g, c) && !(requestedMore && previous.includes(g.id)),
-    )
+  const matches = games
+    .filter((g) => (!subset || subset.has(g.id)) && eligible(g, c))
     .map((g) => scoreGame(g, c, affinities.get(g.id), ranked))
     .filter((x) => !similar || x.affinity?.evidence);
+  const candidates = matches.filter(({ game }) => !seen.has(game.id));
+  if (requestedMore && matches.length && (!candidates.length || seen.size >= MAX_SHOWN_GAMES)) {
+    const text = candidates.length
+      ? `В этой подборке уже ${MAX_SHOWN_GAMES} игр. Уточни условия, и я составлю новую.`
+      : 'Ты уже видел все подходящие игры из каталога. Измени условия или начни новый подбор.';
+    return respond('recommendations', text, {
+      suggestions: ['Новый подбор'],
+      context: { selectionKey: key, shownIds: [...seen], previousIds: previous },
+    });
+  }
   candidates.sort((a, b) => {
     const val = (g) => (c.sort === 'price' ? (g.priceRub ?? Infinity) : (completionHours(g, c) ?? Infinity));
     return (
@@ -2210,7 +2444,8 @@ export async function answer({
       (a.game.trend?.rank ?? Infinity) - (b.game.trend?.rank ?? Infinity)
     );
   });
-  const picked = similar ? variedNeighbours(candidates, c) : eveningChoices(candidates, c);
+  const page = similar ? variedNeighbours(candidates, c) : eveningChoices(candidates, c);
+  const picked = page.slice(0, MAX_SHOWN_GAMES - seen.size);
   const recommendations = picked.map(({ game, affinity }) => ({
     id: game.id,
     reason: reasonFor(game, c, affinity, similar),
@@ -2218,7 +2453,7 @@ export async function answer({
   if (!picked.length && c.priceBelow != null) {
     const why =
       c.priceBelow === 0
-        ? 'Предыдущие варианты уже бесплатны. Дешевле 0 ₽ не бывает.'
+        ? 'У показанных игр бесплатный вход — 0 ₽. Могу поискать другие бесплатные варианты.'
         : `С учётом остальных условий ${similar ? 'для ' + similar.title + ' ' : ''}не нашёл подходящих вариантов дешевле ${rub(c.priceBelow)} ₽ по ценам каталога.`;
     return respond('recommendations', why, {
       suggestions: [c.priceBelow === 0 ? 'Другие бесплатные варианты' : 'Любой бюджет'],
@@ -2231,7 +2466,7 @@ export async function answer({
       similar
         ? `В доступном каталоге нет достаточно близкой игры по механикам ${similar.title} при этих условиях. Что тебе особенно понравилось — система боя, исследование или сюжетный выбор?`
         : noResults(c, games),
-      { context: { previousIds: [] } },
+      { context: { previousIds: previous } },
     );
   const summary = summaryOf(c);
   const intro = similar
@@ -2254,7 +2489,9 @@ export async function answer({
         : 'Цены в подборке демонстрационные. Текущую цену и скидку можно проверить на странице магазина.',
     );
   const aspects = similar
-    ? choiceOfAspects(similar).filter((a) => !interestKeys(a).some((i) => c.avoid.includes(i)))
+    ? choiceOfAspects(similar).filter(
+        (a) => ![...interestKeys(a), ...requestedAspects(a)].some((i) => c.avoid.includes(i)),
+      )
     : [];
   if (similar && aspects.length >= 2 && !c.focus?.length)
     notes.push(`Что тебе важнее — ${aspects.slice(0, -1).join(', ')} или ${aspects.at(-1)}?`);
@@ -2275,6 +2512,8 @@ export async function answer({
     context: {
       gameId: active || null,
       previousIds: recommendations.map((r) => r.id),
+      shownIds: [...seen, ...recommendations.map((r) => r.id)],
+      selectionKey: key,
     },
   });
 }

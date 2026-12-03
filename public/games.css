@@ -192,12 +192,12 @@
   aspect-ratio: 3 / 2;
 }
 .sheet-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.sheet-intro { min-width: 0; }
+.sheet-intro { min-width: 0; container-type: inline-size; }
 .sheet-intro .game-genre { color: #d1c5dd; padding-right: 30px; }
 .sheet-title {
   color: #f4f2e9;
   margin: 8px 0 12px;
-  font: 700 clamp(1.7rem, 3.6vw, 2.7rem)/1.07 var(--display, Arial), sans-serif;
+  font: 700 clamp(1.43rem, 9cqi, 2.7rem)/1.07 var(--display, Arial), sans-serif;
   letter-spacing: -.062em;
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -322,7 +322,9 @@
   .discover-cover { margin: 6px 6px 0; }
 }
 @media (max-width: 590px) {
-  #modal:has(.game-sheet) { border-radius: 14px; max-height: 92dvh; }
+  .game-card-foot .save { width: 44px; height: 44px; }
+  #modal:has(.game-sheet) { max-width: calc(100vw - 24px); border-radius: 14px; max-height: 92dvh; }
+  #modal:has(.game-sheet) .dialog-close { width: 44px; height: 44px; }
   .sheet-hero { display: block; padding: 0; }
   .sheet-cover { border: 0; border-radius: 0; aspect-ratio: 1.9; }
   .sheet-intro { padding: 17px 18px 12px; }
@@ -330,6 +332,7 @@
   .sheet-body { padding: 0 18px 16px; }
   .sheet-glance { padding-top: 13px; }
   .sheet-shortcuts { gap: 2px 6px; }
+  .sheet-shortcuts :is(.secondary, .sheet-link), .rig-fold summary { min-height: 44px; }
   .rig-panel { grid-template-columns: 1fr; }
   .rig-plate { flex-direction: row; align-items: center; }
   .rig-plate img { width: 36%; max-width: 145px; }
@@ -337,6 +340,9 @@
   .rig-specs > div { padding: 10px 0; }
 }
 @media (max-width: 380px) {
+  .sheet-title { font-size: clamp(1.43rem, 7vw, 1.66rem); }
+  .sheet-purchase { gap: 6px; }
+  .sheet-purchase .primary { padding-inline: 12px; }
   .card-grid { gap: 8px; }
   .game-info { padding: 11px 8px 6px; }
   .game-card .cover { margin: 3px 3px 0; }

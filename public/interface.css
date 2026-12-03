@@ -137,6 +137,13 @@ main { padding-top: clamp(16px, 2.2vw, 32px); }
   font: 600 .85rem/1.1 ui-monospace, monospace;
   margin-bottom: 5px;
 }
+.library-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; align-self: center; }
+.library-actions .library-total { margin: 0; }
+.library-reset { padding: 6px 0; min-height: 36px; border: 0; background: none; color: var(--lime); font: inherit; font-size: .82rem; cursor: pointer; }
+.library-reset:hover { text-decoration: underline; }
+@media (max-width: 580px) {
+  .library-actions { flex-direction: column-reverse; gap: 0; align-items: flex-end; }
+}
 .library-controls {
   display: grid;
   grid-template-columns: minmax(190px, 1.1fr) minmax(0, 2.2fr);

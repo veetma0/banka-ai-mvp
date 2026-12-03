@@ -11,6 +11,12 @@ export const hubState = { mode: 'pick', game: '', pick: '', guide: '', shelf: 'a
 export function resetHub() {
   Object.assign(hubState, { mode: 'pick', game: '', pick: '', guide: '', shelf: 'all' });
 }
+const searchLetters = text => String(text).normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
+export function matchesGameName(game, query) {
+  if (!query.trim()) return true;
+  const term = searchLetters(query);
+  return Boolean(term) && [game.title, ...(game.aliases || [])].some(name => searchLetters(name).includes(term));
+}
 export function trendOrder(a, b) {
   return (a.trend?.rank ?? 1000) - (b.trend?.rank ?? 1000) || a.title.localeCompare(b.title, 'ru');
 }
@@ -90,7 +96,7 @@ export function shelfContents(state, card) {
   const all = ranked(state);
   const items = key === 'all' ? spotlightGames(all) : key === 'new' ? state.games.filter(g => g.releaseShelf) : all.filter(
     (g) =>
-      g.status === 'available' && ((key === 'coop' && g.players.coop) ||
+      g.status === 'available' && ((key === 'coop' && (g.players.coop || g.players.squadMax >= 2)) ||
       (key === 'free' && g.priceRub === 0) ||
       (key === 'story' && g.tags.includes('сюжет'))),
   );

@@ -1,3 +1,5 @@
+import { matchesGameName } from './hub.js';
+
 const pixelPlayer = `<svg class="player-pixel" aria-hidden="true" viewBox="0 0 32 32" shape-rendering="crispEdges"><path fill="#d3b9eb" d="M0 0h32v32H0z"/><path fill="#b396ce" d="M0 22h3v-3h3v-3h3v-3h3v-3h3V7h3V4h3V1h3V0h8v32H0z"/><path fill="#25232b" d="M4 32v-4h3v-3h5v-3H9v-3H7V7h3V4h3v3h6V4h3v3h3v12h-2v3h-3v3h5v3h3v4z"/><path fill="#52495c" d="M10 7h3v3h-3zm9 0h3v3h-3zM7 28h5v-3h3v3h-3v4H7z"/><path fill="#bff575" d="M10 13h5v3h-5zm8 0h5v3h-5z"/><path fill="#74677d" d="M14 19h4v2h-4z"/></svg>`;
 const camera = `<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.5"/></svg>`;
 const avatarMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -47,8 +49,10 @@ export function showProfile({state, api, openDialog, closeModal, refresh, refres
   const {profile, user, games} = state;
   const platforms = [...new Set(games.flatMap(game => game.platforms))];
   const genres = [...new Set([...games.flatMap(game => game.genres), ...profile.genres])].sort((a,b) => a.localeCompare(b,'ru'));
-  const titles = new Map(games.map(game => [game.id, game.title]));
-  for (const id of profile.played) if (!titles.has(id)) titles.set(id, id);
+  const availableGames = new Map(games.filter(game => game.status !== 'upcoming').map(game => [game.id,game]));
+  const byId = new Map(games.map(game => [game.id,game]));
+  const titles = new Map([...availableGames].map(([id,game]) => [id,game.title]));
+  for (const id of [...profile.played,profile.playing]) if (id && !titles.has(id)) titles.set(id, byId.get(id)?.title || id);
   const library = [...titles].sort((a,b) => a[1].localeCompare(b[1],'ru'));
 
   function numeric(name, label, min, max, placeholder) {
@@ -90,11 +94,11 @@ export function showProfile({state, api, openDialog, closeModal, refresh, refres
         <div class="player-genres">${genres.map(g => `<label><input type="checkbox" name="genres" value="${esc(g)}" ${profile.genres.includes(g) ? 'checked' : ''}><span>${ic('check',13)}${esc(g)}</span></label>`).join('')}</div>
       </section>
       <section id="player-pane-library" role="tabpanel" aria-labelledby="player-tab-library" class="player-pane" hidden>
-        <label class="player-field"><span>Сейчас играю</span><select name="playing"><option value="">Не выбрано</option>${library.map(([id,title])=>`<option value="${esc(id)}" ${id===profile.playing?'selected':''}>${esc(title)}</option>`).join('')}</select></label>
+        <label class="player-field"><span>Сейчас играю</span><select name="playing"><option value="">Не выбрано</option>${library.filter(([id]) => availableGames.has(id) || id === profile.playing).map(([id,title])=>`<option value="${esc(id)}" ${id===profile.playing?'selected':''}>${esc(title)}</option>`).join('')}</select></label>
         <h3 class="player-list-title">Пройденные игры <span id="banka-played-count">${profile.played.length}</span></h3>
         <p class="player-explain">Отметь пройденные игры, чтобы пропустить их в новых подборках.</p>
         <label class="player-search">${ic('search',16)}<input type="search" id="banka-played-search" aria-label="Поиск по пройденным играм" placeholder="Найти игру"></label>
-        <div class="player-games">${library.map(([id,title]) => `<label class="player-game"><input type="checkbox" name="played" value="${esc(id)}" ${profile.played.includes(id) ? 'checked' : ''}><span>${esc(title)}</span>${ic('check',14)}</label>`).join('')}</div><p id="banka-game-missing" class="player-explain" hidden>Игры с таким названием нет.</p>
+        <div class="player-games">${library.filter(([id]) => availableGames.has(id) || profile.played.includes(id)).map(([id,title]) => `<label class="player-game"><input type="checkbox" name="played" value="${esc(id)}" ${profile.played.includes(id) ? 'checked' : ''}><span>${esc(title)}</span>${ic('check',14)}</label>`).join('')}</div><p id="banka-game-missing" class="player-explain" hidden>Игры с таким названием нет.</p>
       </section>
       <footer class="player-bottom"><span>${ic('bookmark',16)} В избранном <b>${state.favorites.length}</b></span><button type="submit" class="primary">${ic('check',17)} Сохранить настройки</button></footer>
     </form>
@@ -211,8 +215,11 @@ export function showProfile({state, api, openDialog, closeModal, refresh, refres
     if (event.key === 'Enter') event.preventDefault();
   });
   gameSearch.addEventListener('input', event => {
-    const query = event.target.value.trim().toLocaleLowerCase('ru');
-    for (const row of gameRows) row.hidden = !row.textContent.toLocaleLowerCase('ru').includes(query);
+    const query = event.target.value;
+    for (const row of gameRows) {
+      const game = byId.get(row.querySelector('input').value) || {title:row.textContent};
+      row.hidden = !matchesGameName(game, query);
+    }
     find('banka-game-missing').hidden = gameRows.some(row => !row.hidden);
   });
   form.addEventListener('change', event => {

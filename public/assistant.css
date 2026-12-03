@@ -243,6 +243,17 @@
 }
 .thread-line-hint kbd { font: inherit; font-weight: 650; }
 .thread-form .station-send { min-width: 42px; }
+@media (min-width: 760px) {
+  .companion .thread-form[data-prompt='chat'] {
+    display: flex;
+    align-items: flex-end;
+    padding: 8px 8px 8px 15px;
+    gap: 12px;
+  }
+  .companion .thread-form textarea { flex: 1; align-self: center; }
+  .companion .thread-tools { flex: none; }
+  .companion .thread-line-hint { display: none; }
+}
 @media (pointer: coarse), (max-width: 600px) {
   .thread-line-hint { display: none; }
 }

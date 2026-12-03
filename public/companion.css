@@ -317,3 +317,45 @@
 @media (prefers-reduced-motion: reduce) {
   .companion-cover img { transition: none; }
 }
+
+/* The timeline scrolls between the header and the response controls on desktop.
+   The mobile document keeps its native scroll and software-keyboard behaviour. */
+@media (min-width: 760px) and (min-height: 580px) {
+  body:has(.companion.has-history) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 0;
+  }
+  body:has(.companion.has-history) > .footer { display: none; }
+  main:has(.companion.has-history) {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding-block: clamp(14px, 2.3vh, 24px) 12px;
+  }
+  .companion.has-history {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+  }
+  .companion.has-history > :not(.companion-thread) { flex-shrink: 0; }
+  .companion.has-history .companion-header { margin: 0 0 6px; padding-bottom: 12px; }
+  .companion.has-history .companion-header h1 { font-size: clamp(1.6rem, 2.4vw, 2.25rem); }
+  .companion.has-history .companion-status { margin: 5px 0; }
+  .companion.has-history .companion-thread {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #50534c transparent;
+    padding-block: 12px 16px;
+  }
+  .companion-thread > * { flex-shrink: 0; }
+  .companion.has-history .companion-follow { margin: 9px 0 2px; }
+  .companion.has-history .companion-composer { margin: 0; padding: 8px 0 0; }
+}

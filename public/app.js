@@ -8,9 +8,10 @@ import {
   stepQueue,
   invalidateDiscovery,
   trendOrder,
+  matchesGameName,
 } from './hub.js';
 import { offerMarkup } from './offers.js';
-import { gameWallets, preferredWallet, walletUrl } from './wallets.js';
+import { freeGameStore, gameWallets, paymentNote, preferredWallet, walletUrl } from './wallets.js';
 import { ic } from './icons.js';
 import { bindPromptForm, fitMessageField, renderChat } from './chat.js';
 import { avatarMarkup, showProfile } from './profile.js';
@@ -42,6 +43,8 @@ let view = 'home',
   formBusy = false;
 const filters = { search: '', genre: '', platform: '', sort: '' };
 const dirtyFavorites = new Set();
+const chatDrafts = new Map();
+const draftOwner = () => state.user?.isDemo ? 'demo' : 'guest';
 const getGame = (id) => state.games.find((g) => g.id === id);
 const links = [
   ['home', 'home', 'Главная'],
@@ -94,6 +97,8 @@ function profileButton() {
     `<span class="avatar">${avatarMarkup(state.profile, esc)}</span><span class="profile-label">${state.user?.isDemo ? 'admin' : 'Профиль'}</span>${ic('chevron', 13)}`;
 }
 function drawNav() {
+  const pageName = { home:'Игровой помощник', catalog:'Каталог игр', favorites:'Избранное', chat:'Игровой напарник', discovery:'Открытия дня', offers:'Витрина скидок' }[view];
+  if (pageName) document.title = pageName + ' · BANKA AI';
   $('#nav').innerHTML = links
     .map(
       ([id, icon, label]) =>
@@ -105,10 +110,10 @@ function drawNav() {
 function form(id, placeholder, value = '', gameId = '') {
   const locked = pending ? 'disabled' : '';
   const label = gameId ? 'Свой вопрос по игре' : 'Сообщение игровому напарнику';
-  const hint = esc(pending ? 'Напарник отвечает…' : placeholder);
+  const hint = esc(pending ? 'Можно написать следующее сообщение…' : placeholder);
   const control = gameId
     ? `<input type="text" name="message" aria-label="${label}" placeholder="${hint}" required maxlength="700" autocomplete="off" value="${esc(value)}" ${locked}>`
-    : `<textarea name="message" aria-label="${label}" placeholder="${hint}" rows="1" required maxlength="700" autocomplete="off" ${locked}>${esc(value)}</textarea>`;
+    : `<textarea name="message" aria-label="${label}" placeholder="${hint}" rows="1" required maxlength="700" autocomplete="off">${esc(value)}</textarea>`;
   const send = `<button type="submit" class="station-send" aria-label="Отправить запрос" ${locked}><span>${gameId ? 'Спросить' : 'Отправить'}</span>${ic('send',17)}</button>`;
   const tools = gameId ? send : `<div class="thread-tools"><small class="thread-line-hint"><kbd>Shift</kbd> + <kbd>Enter</kbd> для новой строки</small>${send}</div>`;
   return `<form class="thread-form" data-prompt="${id}" ${gameId ? `data-game="${esc(gameId)}"` : ''}>${control}${tools}</form>`;
@@ -118,7 +123,8 @@ function card(g, ranked = false) {
   const title = esc(g.title);
   const saved = state.favorites.includes(g.id);
   const platform = g.platforms.includes('PC') ? 'ПК' : g.platforms[0];
-  const mode = g.hours ? hours(g.hours) : g.players.coop ? 'Кооператив' : g.players.max > 1 ? 'По сети' : 'Соло';
+  const mode = g.status === 'upcoming' ? (g.releaseYear || 'Анонс') :
+    g.hours ? hours(g.hours) : g.players.coop ? 'Кооператив' : g.players.max > 1 ? 'По сети' : 'Соло';
   return `<article class="game-card" data-card="${id}">
     <div class="cover">${poster(g, esc, { rank: ranked === true })}</div>
     <div class="game-info">
@@ -166,31 +172,36 @@ function catalogFilters() {
   </div>`;
 }
 function listPage(fav = false) {
+  const returnToSearch = document.activeElement?.dataset.action === 'reset-filters';
   root.innerHTML = `<div class="page-head library-head"><div><h1>${fav ? 'Избранное' : 'Каталог игр'}</h1>
-    ${fav ? '' : '<p>Поиск по жанру, платформе и времени прохождения.</p>'}</div>
-    <span class="library-total" aria-live="polite"></span></div>
+    </div><div class="library-actions">${fav ? '' : '<button type="button" class="library-reset" data-action="reset-filters" aria-label="Сбросить поиск и фильтры" hidden>Сбросить</button>'}
+    <span class="library-total" aria-live="polite"></span></div></div>
     ${fav ? '' : catalogFilters()}<div id="results"></div>`;
   drawResults(fav);
+  if (returnToSearch && !fav) $('#search').focus();
 }
 function drawResults(fav = false) {
   let games = fav
-    ? state.games.filter((g) => state.favorites.includes(g.id))
+    ? [...state.favorites].reverse().map(getGame).filter(Boolean)
     : state.games.filter(
         (g) =>
           (!filters.platform || g.platforms.includes(filters.platform)) &&
           (!filters.genre || g.genres.includes(filters.genre)) &&
-          [g.title, ...g.aliases].join(' ').toLocaleLowerCase().includes(filters.search.toLocaleLowerCase().trim()),
+          matchesGameName(g, filters.search),
       );
   if (!fav && !filters.sort) games.sort(trendOrder);
   if (!fav && filters.sort) {
     const key = filters.sort === 'price' ? 'priceRub' : 'hours';
     games.sort((a, b) => (a[key] ?? Infinity) - (b[key] ?? Infinity));
   }
+  const hasFilters = Object.values(filters).some(value => value.trim());
+  const reset = $('.library-reset');
+  if (reset) reset.hidden = !hasFilters || games.length === 0;
   $('.library-total').textContent = gameCount(games.length);
   const tally = $('.filter-tally');
   if (tally) tally.textContent = filterSections.filter(([name]) => filters[name]).length || '';
   $('#results').innerHTML = games.length
-    ? fav || filters.search || filters.genre || filters.platform || filters.sort
+    ? fav || hasFilters
       ? grid(games)
       : grid(games.filter((g) => g.trend).sort(trendOrder)) +
         '<h2 class="archive-title">Архив прохождений</h2>' +
@@ -249,12 +260,15 @@ function gamePage(id) {
   }
   const first = detailId !== id;
   detailId = id;
+  document.title = g.title + ' · BANKA AI';
   if (first) track('game_open', id);
   const saved = state.favorites.includes(id);
   const gameId = esc(id);
   const count = g.players.min === g.players.max ? g.players.max : g.players.min + '–' + g.players.max;
   const wallets = gameWallets(g);
-  const wallet = preferredWallet(wallets, state.profile.platform);
+  const ownedOnly = g.ownedOnlyPlatforms?.includes(state.profile.platform);
+  const wallet = ownedOnly ? null : preferredWallet(wallets, state.profile.platform);
+  const freeStore = freeGameStore(g, state.profile.platform);
   const upcoming = g.status === 'upcoming';
   const release = g.releaseDate ? new Intl.DateTimeFormat('ru', {day:'numeric', month:'long', year:'numeric', timeZone:'UTC'}).format(new Date(g.releaseDate + 'T12:00:00Z')) : g.releaseYear;
   openDialog(`
@@ -270,17 +284,19 @@ function gamePage(id) {
             ${wallet ? `<a class="primary wallet-primary" data-handoff="${gameId}" href="${esc(walletUrl(wallet,id))}" target="_blank" rel="noreferrer">${ic('wallet',18)}<span>${wallet.action}</span></a>
               ${wallets.length > 1 ? `<select class="wallet-choice" data-wallet-for="${gameId}" aria-label="Магазин для пополнения">${wallets.map(w=>`<option value="${w.id}" ${w.id === wallet.id ? 'selected' : ''}>${w.name}</option>`).join('')}</select>` : ''}`
               : upcoming ? `<button class="primary" data-save="${gameId}" aria-pressed="${saved}">${ic(saved?'check':'bookmark',17)} ${saved ? 'В избранном' : 'Добавить в избранное'}</button>`
-                : `<a class="primary" href="${safeUrl(g.storeUrl || g.sourceUrl)}" target="_blank" rel="noreferrer">${ic('game',17)} Открыть в магазине</a>`}
+                : `<a class="primary" href="${safeUrl(ownedOnly ? g.platformSourceUrl : freeStore?.url || g.storeUrl || g.sourceUrl)}" target="_blank" rel="noreferrer">${ic('game',17)} ${esc(ownedOnly ? 'Версия для ' + state.profile.platform : freeStore?.label || 'Открыть в магазине')}</a>`}
           </div>
-          ${wallet ? `<small class="wallet-note">${g.priceRub > 0 ? 'Демо-цена. ' : ''}Регион и условия — на BANKA PAY.</small>` : ''}
+          ${wallet ? `<small class="wallet-note" data-wallet-note>${esc(paymentNote(g,wallet))}</small>` : freeStore ? '<small class="wallet-note">Условия доступа зависят от региона аккаунта.</small>' : ''}
         </div>
       </header>
       <div class="sheet-body">
         <div class="sheet-glance">
           <span>${ic('game',15)}${esc(g.platforms.map(p => p === 'PC' ? 'ПК' : p).join(' · '))}</span>
-          ${upcoming ? (release ? `<span>${ic('clock',15)}Ожидается ${esc(release)}</span>` : '') : `<span>${ic('users',15)}${g.players.max === 1 ? 'Для одного' : count + (g.players.coop ? ' · кооператив' : ' · по сети')}</span>`}
+          ${upcoming ? (release ? `<span>${ic('clock',15)}Ожидается ${esc(release)}</span>` : '') : `<span>${ic('users',15)}${g.players.max === 1 ? 'Для одного' : g.players.note ? (g.players.coop ? 'Совместная игра' : 'Мультиплеер') : count + (g.players.coop ? ' · кооператив' : ' · по сети')}</span>`}
           ${g.hours ? `<span>${ic('clock',15)}${hours(g.hours)} на сюжет</span>` : ''}
         </div>
+        ${!upcoming && g.players.max > 1 && g.players.note ? `<p class="wallet-note">${esc(g.players.note)}</p>` : ''}
+        ${g.releaseNote ? `<p class="wallet-note">${esc(g.releaseNote)}</p>` : ''}
         <div class="sheet-shortcuts">
           ${upcoming ? '' : `<button type="button" class="secondary" data-chat-guide="${gameId}">${ic('chat',16)} Спросить напарника</button>`}
           <button type="button" class="sheet-link" data-similar="${gameId}">${ic('layers',16)} Похожие игры</button>
@@ -300,9 +316,11 @@ document.addEventListener('change', event => {
   const link = picker.parentElement.querySelector('[data-handoff]');
   link.href = walletUrl(wallet, game.id);
   link.querySelector('span').textContent = wallet.action;
+  const note = picker.closest('.sheet-intro')?.querySelector('[data-wallet-note]');
+  if (note) note.textContent = paymentNote(game,wallet);
 });
 function chatPage() {
-  renderChat({ root, state, pending, chatError, failedRequest, ic, esc, form, getGame, source });
+  renderChat({ root, state, pending, chatError, failedRequest, draft:chatDrafts.get(draftOwner()), ic, esc, form, getGame, source });
 }
 function redraw() {
   drawNav();
@@ -318,6 +336,14 @@ function go(id) {
   else location.hash = id;
 }
 let lastPageScroll = 0;
+let gameOpener = null;
+function restoreGameFocus() {
+  if (!gameOpener) return;
+  const { href, index } = gameOpener;
+  gameOpener = null;
+  const matches = Array.from(root.querySelectorAll('a[href]')).filter(a => a.getAttribute('href') === href);
+  (matches[index] || matches[0])?.focus({ preventScroll: true });
+}
 function route() {
   if (!state.ready) return;
   const dest = location.hash.slice(1) || 'home';
@@ -331,11 +357,20 @@ function route() {
     return;
   }
   const hadDetail = Boolean(detailId);
+  const previousView = view;
   detailId = null;
   if (modal.open) closeModal();
   view = ['home', 'catalog', 'favorites', 'chat', 'discovery', 'offers'].includes(dest) ? dest : 'home';
   redraw();
   window.scrollTo(0, hadDetail ? lastPageScroll : 0);
+  if (hadDetail && previousView === view) restoreGameFocus();
+  if (!hadDetail && view === 'chat' && previousView !== view && chatDrafts.get(draftOwner()) &&
+      window.matchMedia('(pointer: fine)').matches) {
+    const field = root.querySelector('[data-prompt="chat"] textarea');
+    field?.focus({ preventScroll: true });
+    field?.setSelectionRange(field.value.length, field.value.length);
+  }
+  if (view === 'chat' && !hadDetail && state.history.length) chatScroll();
 }
 function setRoute(id, replace = false) {
   if (location.hash === '#' + id) return;
@@ -348,10 +383,16 @@ function setRoute(id, replace = false) {
 }
 function leaveGame() {
   if (!detailId) return;
+  if (location.protocol === 'file:' && location.hash !== '#' + view) {
+    // The standalone demo navigates via hashchange, which restores the opener.
+    setRoute(view, true);
+    return;
+  }
   detailId = null;
   setRoute(view, true);
   redraw();
   window.scrollTo(0, lastPageScroll);
+  restoreGameFocus();
 }
 modal.addEventListener('close', () => {
   if (!modal.open && detailId && location.hash.startsWith('#game/')) leaveGame();
@@ -368,8 +409,14 @@ window.addEventListener('resize', () => fitMessageField(root.querySelector('form
 function chatScroll() {
   if (view !== 'chat') return;
   requestAnimationFrame(() => {
-    const last = root.querySelector('.messages')?.lastElementChild;
-    if (last) last.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    const log = root.querySelector('.companion-thread');
+    const last = log?.lastElementChild;
+    if (!last) return;
+    if (getComputedStyle(log).overflowY === 'auto') {
+      log.scrollTop += last.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    } else {
+      last.scrollIntoView({block:'nearest',behavior:'instant'});
+    }
   });
 }
 async function submitChat(query, extra = {}) {
@@ -379,6 +426,7 @@ async function submitChat(query, extra = {}) {
     toast('Помощник уже отвечает');
     return;
   }
+  if (chatDrafts.get(draftOwner())?.trim() === message) chatDrafts.delete(draftOwner());
   pending = { message, requestId: globalThis.crypto?.randomUUID?.(), ...extra };
   const request = pending;
   chatError = '';
@@ -400,8 +448,12 @@ async function submitChat(query, extra = {}) {
   } finally {
     pending = null;
     if (view === 'chat') {
+      const log = root.querySelector('.companion-thread');
+      const follow = !log || (getComputedStyle(log).overflowY === 'auto'
+        ? log.scrollHeight - log.clientHeight - log.scrollTop < 100
+        : (log.lastElementChild?.getBoundingClientRect().top ?? 0) < window.innerHeight);
       chatPage();
-      chatScroll();
+      if (follow) chatScroll();
     }
   }
 }
@@ -469,6 +521,7 @@ async function clearChat() {
   formBusy = true;
   try {
     const data = await api('chat', 'DELETE');
+    chatDrafts.delete(draftOwner());
     state.history = data.history;
     chatError = '';
     failedRequest = null;
@@ -515,6 +568,11 @@ async function pinGame(id) {
 document.addEventListener('click', (event) => {
   const t = event.target.closest('button,a');
   if (!t) return;
+  if (t.matches('a[href^="#game/"]') && root.contains(t) && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    const href = t.getAttribute('href');
+    const matches = Array.from(root.querySelectorAll('a[href]')).filter(a => a.getAttribute('href') === href);
+    gameOpener = { href, index: matches.indexOf(t) };
+  }
   const { save, guide, game, handoff, suggest, action } = t.dataset;
   if (save !== undefined) {
     void toggleSave(save);
@@ -546,6 +604,14 @@ document.addEventListener('click', (event) => {
     const last = state.history.findLast((turn) => turn.role === 'assistant')?.reply;
     if (last?.type === 'guide' && last.activeGameId && !last.awaitingGame) go('chat');
     else showWorkbench('guide');
+    return;
+  }
+  if (t.dataset.openGuide) {
+    const selected = getGame(t.dataset.openGuide);
+    if (!selected?.guides?.length) return;
+    const starter = selected.guides.find(item => item.beginner) || (selected.guides.length === 1 ? selected.guides[0] : null);
+    const question = starter ? selected.title + ' — ' + starter.topic : selected.title;
+    void submitChat(question, {gameId:selected.id,mode:'guide'});
     return;
   }
   if (t.dataset.chatGuide) {
@@ -619,6 +685,7 @@ document.addEventListener('input', (e) => {
     filters.search = el.value;
     drawResults();
   } else if (el.id === 'hub-question') hubState[hubState.mode] = el.value;
+  else if (el.name === 'message' && el.closest('[data-prompt="chat"]')) chatDrafts.set(draftOwner(),el.value);
 });
 document.addEventListener('change', (e) => {
   if (['genre', 'platform', 'sort'].includes(e.target.id) && e.target.closest('.filters')) {
