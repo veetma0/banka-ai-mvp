@@ -9,18 +9,19 @@ export function nearChatEnd(log, threshold = 96) {
 }
 
 const fallbackCopy = {
-  no_key: 'Модель не подключена. Ответ из каталога.',
-  not_configured: 'Модель не подключена. Ответ из каталога.',
+  no_key: 'ИИ не подключён. Доступны подборки и проверенные гайды.',
+  not_configured: 'ИИ не подключён. Доступны подборки и проверенные гайды.',
   daily_budget: 'Дневной бюджет AI исчерпан. Доступен подбор по каталогу.',
   daily_limit: 'Дневной лимит AI исчерпан. Доступен подбор по каталогу.',
-  busy: 'Модель занята. Ответ из каталога.',
+  busy: 'ИИ занят. Показываю то, что есть в каталоге.',
   provider_limit: 'Провайдер временно ограничил запросы. Ответ из каталога.',
-  timeout: 'Модель не успела ответить. Ответ из каталога.',
+  timeout: 'ИИ не успел ответить. Показываю то, что есть в каталоге.',
   context_limit: 'Диалог превысил лимит модели. Ответ подготовлен по каталогу.',
-  invalid_response: 'Ответ модели не прошёл проверку. Использован каталог.',
-  provider_error: 'AI-сервис временно недоступен. Ответ из каталога.',
+  invalid_response: 'ИИ не прислал читаемый ответ. Можно попробовать снова.',
+  provider_error: 'ИИ временно недоступен. Показываю то, что есть в каталоге.',
   catalog_unavailable: 'Каталог временно недоступен.',
 };
+const retryableReplies = new Set(['busy', 'timeout', 'provider_limit', 'provider_error', 'invalid_response']);
 const starterPrompts = [
   { icon: 'users', label: 'Поиграть вдвоём', query: 'Во что поиграть с другом на выходных?' },
   { icon: 'moon', label: 'Пройти за два вечера', query: 'Хочу сюжетную игру на два вечера' },
@@ -73,13 +74,14 @@ export function chatRequestId(crypto = globalThis.crypto) {
   return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 }
 
-export function receivedChatHistory(data) {
+export function receivedChatHistory(data, requestId) {
   const history = data?.history;
   const replyText = data?.reply?.text;
   if (!Array.isArray(history) || history.length < 2 || typeof replyText !== 'string' || !replyText.trim() ||
       history.at(-1)?.role !== 'assistant' ||
       !history.every(turn => turn?.role === 'assistant' || turn?.role === 'user') ||
-      !history.some(turn => turn.role === 'assistant' && turn.reply?.text === replyText)) {
+      !history.some((turn, index) => turn.role === 'assistant' && turn.reply?.text === replyText &&
+        (!requestId || (history[index - 1]?.role === 'user' && history[index - 1].requestId === requestId)))) {
     throw new Error('Сервер прислал неполный ответ. Попробуй повторить запрос.');
   }
   return history;
@@ -146,14 +148,14 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
     const store = wallet ? `<a class="companion-detail companion-store" href="${esc(walletUrl(wallet,game.id))}" data-handoff="${id}" target="_blank" rel="noreferrer" aria-label="${esc(wallet.action)} через BANKA PAY, ${esc(game.title)}">${ic('wallet',15)} ${esc(wallet.action)} ${ic('external',12)}</a>` :
       freeStore ? `<a class="companion-detail companion-store" href="${esc(freeStore.url)}" target="_blank" rel="noreferrer">${esc(freeStore.label)} ${ic('external',12)}</a>` : '';
     const offer = gameOffer(game);
-    const price = offer ? `<span class="companion-price" title="Демонстрационная цена">${rubles.format(offer.current)} <small>Демо −${offer.percent}%</small></span>` :
+    const price = offer ? `<span class="companion-price" title="Демонстрационная цена"><strong>${rubles.format(offer.current)}</strong> <small>Демо −${offer.percent}%</small></span>` :
       `<span class="companion-price">${game.priceRub === 0 ? 'Бесплатно' : game.status === 'upcoming' ? 'Скоро выйдет' : 'Цена не подтверждена'}</span>`;
     const reasonKey = turnIndex + ':' + id;
     return `<article class="companion-game">
       <a class="companion-cover" href="${details}" tabindex="-1" aria-hidden="true">${poster(game,esc)}</a>
       <div class="companion-game-body">
-        <div class="companion-game-title"><h3><a href="${details}">${esc(game.title)}</a></h3>${index === 0 ? '<b class="best-match">Лучшее совпадение</b>' : ''}</div>
-        <div class="companion-game-meta">${price}<span class="companion-genre">${esc(game.genres?.[0] || '')}</span></div>
+        ${index === 0 ? '<b class="best-match">Лучшее совпадение</b>' : ''}<h3><a href="${details}">${esc(game.title)}</a></h3>
+        <div class="companion-game-meta"><span class="companion-genre">${esc(game.genres?.[0] || '')}</span>${price}</div>
       </div>
       <button type="button" class="save ${saved ? 'saved' : ''}" aria-label="${saved ? 'Убрать из избранного' : 'В избранное'}: ${esc(game.title)}" aria-pressed="${saved}" data-save="${id}">${ic('bookmark',16)}</button>
       <div class="companion-game-actions">${store || `<a class="companion-detail" href="${details}">Об игре ${ic('right',13)}</a>`}${game.guides?.length ? `<button type="button" class="companion-guide" data-open-guide="${id}" ${lock} aria-label="Гайд по ${esc(game.title)}">${ic('book',14)} Гайд</button>` : ''}</div>
@@ -196,17 +198,21 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
     const share = recs && knownRecs.length <= 3 ? `<button type="button" class="companion-share" aria-label="Поделиться подборкой" data-share-picks="${esc(knownRecs.map(rec => rec.id).join(','))}">${ic('share',16)} <span>Поделиться подборкой</span></button>` : '';
     const missing = reply.progress?.unverified || reply.type === 'clarification' || (reply.type === 'recommendations' && !recs);
     const [modeKind, modeText] = modeLabel(reply);
+    const fallback = reply.kind !== 'verified' && reply.mode === 'catalog' && fallbackCopy[reply.fallbackReason];
+    const retry = latest && !chatError && fallback && retryableReplies.has(reply.fallbackReason) && history[index - 1]?.role === 'user'
+      ? '<button type="button" class="companion-mini companion-retry-ai" data-action="retry-ai">Спросить ИИ ещё раз</button>' : '';
     const nudge = latest && recs && !(state.favorites || []).length &&
       !history.slice(0, index).some(turn => turn.reply?.recommendations?.length)
       ? `<p class="companion-nudge">${ic('bookmark',14)} Нажми на закладку у понравившейся игры, чтобы не потерять её.</p>` : '';
     return `<article class="companion-response ${missing ? 'companion-clarify' : ''}${latest && activity === 'reply' ? ' is-entering' : ''}" aria-label="Ответ BANKA AI" ${latest ? 'data-latest-reply' : ''}>
       <div class="companion-byline"><span class="companion-avatar">${mark}</span><strong>BANKA AI</strong><span class="companion-mode is-${modeKind}">${esc(modeText)}</span>${share}</div>
       <div class="companion-bubble">
-        ${missing && reply.type !== 'recommendations' ? `<span class="companion-flag">${ic('info',13)} Нужны детали</span>` : ''}
+        ${missing && reply.type !== 'recommendations' ? `<span class="companion-flag">${ic('info',13)} ${reply.progress?.unverified ? 'Нет подтверждённого гайда' : 'Нужны детали'}</span>` : ''}
         ${guideText(String(reply.text || message.text || ''),reply)}
         ${inlineSources(reply)}
+        ${fallback ? `<p class="companion-fallback-note">${ic('info',14)} ${esc(fallback)}</p>${retry}` : ''}
       </div>
-      ${recs ? `<div class="companion-games" aria-label="Подходящие игры">${recs}</div>` : ''}
+      ${recs ? `<section class="companion-picks" aria-label="Подходящие игры"><div class="companion-picks-label">${ic('spark',14)} Игры в подборке <span>${knownRecs.length}</span></div><div class="companion-games">${recs}</div></section>` : ''}
       ${suggested.length > knownRecs.length ? '<p class="companion-answer-text">В подборке есть игры, для которых не загрузились карточки. <button class="text-link" type="button" data-action="reload">Обновить каталог</button></p>' : ''}
       ${nudge}
       ${latest ? feedback(reply) : ''}
@@ -233,9 +239,8 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
     catch { return false; }
   });
   const about = !pending && !chatError && materials.length > 0;
-  const fallback = !pending && !chatError && previous?.kind !== 'verified' && previous?.mode === 'catalog' && fallbackCopy[previous.fallbackReason];
   const waiting = pending ? `${mine(pending.message, activity === 'send')}<article class="companion-response companion-wait"><span class="companion-avatar is-thinking">${mark}</span><div class="companion-wait-copy"><span>${pending.mode === 'verified' ? 'Открываю проверенный гайд' : 'Обдумываю твой вопрос'}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div></article>` : '';
-  const error = chatError ? `<div class="error-box" role="alert">${esc(chatError)}${failedRequest ? '<div class="retry-area"><button type="button" class="secondary" data-action="retry-chat">Повторить запрос</button></div>' : ''}</div>` : '';
+  const error = chatError ? `<div class="error-box companion-delivery" role="alert"><strong>Ответ не получен</strong><p>${esc(chatError)}</p>${failedRequest ? '<div class="retry-area"><button type="button" class="secondary" data-action="retry-chat">Повторить запрос</button></div>' : ''}</div>` : '';
 
   const markup = `<section class="chat-shell companion${hasConversation ? ' has-history' : ''}">
     <header class="companion-header"><div class="companion-header-copy"><h1>Игровой напарник</h1>
@@ -244,7 +249,6 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
         ${about ? `<button type="button" class="companion-about-button" data-about-reply aria-label="Об этом ответе" aria-haspopup="dialog" aria-controls="companion-answer-info">${ic('book',15)} <span>Об этом ответе</span></button>` : ''}
         <button type="button" class="secondary" data-action="clear-chat" aria-label="Новый диалог" ${lock}>${ic('chat',16)}<span>Новый диалог</span></button>
       </div>` : ''}</header>
-    ${fallback ? `<p class="companion-status" role="status">${esc(fallback)}</p>` : ''}
     <div class="messages companion-thread" data-owner="${account}" role="log" aria-label="История диалога" tabindex="0" aria-live="off">${hasConversation ? '' : starter}${history.map((item, i) => turn(item, i)).join('')}${waiting}${!pending && chatError && failedRequest ? mine(failedRequest.message) : ''}${error}</div>
     ${!pending && !chatError && prompts.length ? `<div class="companion-follow" role="group" aria-label="Продолжить диалог">${prompts.slice(0,4).map(s => suggestion(s,previousGame,previous?.kind === 'verified' && (typeof s === 'string' && (
       /^(?:Следующий шаг|Начать по шагам|Продолжить)$/.test(s) || previousGame?.guides?.some(g => g.topic === s))))).join('')}</div>` : ''}
@@ -303,7 +307,9 @@ export function renderChat({root, state, pending, chatError, failedRequest, draf
   }
   if (announcement) {
     if (activity === 'send' && pending) announcement.textContent = pending.mode === 'verified' ? 'Открываю проверенный гайд' : 'Обдумываю твой вопрос';
-    if (activity === 'reply') announcement.textContent = 'Ответ готов';
+    if (activity === 'reply') announcement.textContent = previous?.kind === 'ai' ? 'Ответ ИИ готов' : 'Ответ напарника готов';
+    if (activity === 'send' && previousForm) previousForm.classList.add('just-sent');
+    else previousForm?.classList.remove('just-sent');
     if (activity === 'error') announcement.textContent = '';
   }
 

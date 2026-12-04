@@ -34,6 +34,8 @@ test('portable chat retries a lost reply once, retains the budget refinement and
   assert.match(id,/^[a-f0-9]{32}$/);
   const followup = 'А до 600 рублей?';
   const committed = await ask(followup,id);
+  assert.equal(receivedChatHistory(committed,id).length,4);
+  assert.throws(() => receivedChatHistory(committed,chatRequestId()), /неполный ответ/);
   for (const incomplete of [null, {}, {reply:committed.reply, history:[]}, {...committed,reply:{text:''}}]) {
     assert.throws(() => receivedChatHistory(incomplete), /повторить запрос/);
   }
@@ -82,9 +84,10 @@ test('missing portable account data preserves the other account and broken JSON 
 test('unavailable recommendation cards offer a catalog refresh and the provider timeout stays visible', () => {
   const root = {innerHTML:'',querySelector:() => null};
   const reply = {type:'recommendations',text:'Подборка',mode:'catalog',fallbackReason:'timeout',recommendations:[{id:'removed-game'}]};
-  renderChat({root,state:{history:[{role:'assistant',reply}]},esc:String,ic:() => '',form:() => '',getGame:() => null});
-  assert.match(root.innerHTML,/Модель не успела ответить/);
+  renderChat({root,state:{history:[{role:'user',text:'Что поиграть?'},{role:'assistant',reply}]},esc:String,ic:() => '',form:() => '',getGame:() => null});
+  assert.match(root.innerHTML,/ИИ не успел ответить/);
   assert.match(root.innerHTML,/data-action="reload"/);
+  assert.match(root.innerHTML,/data-action="retry-ai"/);
   assert.doesNotMatch(root.innerHTML,/class="companion-game"/);
 });
 
@@ -97,6 +100,7 @@ test('compact recommendations retain actions and hide explanations until request
   renderChat({...opts, activity:'reply'});
   assert.match(root.innerHTML, /companion-response\s+is-entering/);
   assert.match(root.innerHTML, /Лучшее совпадение/);
+  assert.match(root.innerHTML, /companion-cover[^>]*><img/);
   assert.match(root.innerHTML, /data-handoff="portal-2"/);
   assert.match(root.innerHTML, /aria-pressed="true" data-save="portal-2"/);
   assert.match(root.innerHTML, /<details class="companion-why" data-reason="0:portal-2"\s*>[\s\S]*Хорошо играть вдвоём/);

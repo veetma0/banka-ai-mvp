@@ -60,8 +60,16 @@ const links = [
   ['chat', 'chat', 'Напарник'],
   ['favorites', 'bookmark', 'Избранное'],
 ];
+class RequestError extends Error {
+  constructor(message, retryable = false) {
+    super(message);
+    this.retryable = retryable;
+  }
+}
 const api = async (path, method = 'GET', payload, keepalive = false) => {
-  const deadline = path === 'chat' && method === 'POST' ? globalThis.AbortSignal?.timeout?.(45000) : undefined;
+  const isChat = path === 'chat' && method === 'POST';
+  const deadline = isChat ? globalThis.AbortSignal?.timeout?.(18000) : undefined;
+  const timeout = () => new RequestError('Сервер долго отвечает. Попробуй повторить запрос.');
   let response;
   try {
     response = await fetch('/api/' + path, {
@@ -73,20 +81,21 @@ const api = async (path, method = 'GET', payload, keepalive = false) => {
       signal: deadline,
     });
   } catch (error) {
-    if (deadline?.aborted) throw new Error('Сервер долго отвечает. Попробуй повторить запрос.');
-    if (error instanceof TypeError) throw new Error('Не удалось связаться с сервером. Проверь подключение.');
+    if (deadline?.aborted) throw timeout();
+    if (error instanceof TypeError) throw new RequestError('Не удалось связаться с сервером. Проверь подключение.', true);
     throw error;
   }
+  const retryable = [502, 503, 504].includes(response.status) && !response.headers.has('Retry-After');
   let data;
   try {
     data = await response.json();
   } catch {
-    if (deadline?.aborted) throw new Error('Сервер долго отвечает. Попробуй повторить запрос.');
-    throw new Error('Сервер временно недоступен. Попробуй ещё раз.');
+    if (deadline?.aborted) throw timeout();
+    throw new RequestError('Сервер временно недоступен. Попробуй ещё раз.', retryable);
   }
   if (!response.ok)
-    throw new Error(
-      typeof data?.error === 'string' ? data.error : 'Не удалось выполнить действие. Попробуй ещё раз.',
+    throw new RequestError(
+      typeof data?.error === 'string' ? data.error : 'Не удалось выполнить действие. Попробуй ещё раз.', retryable,
     );
   return data;
 };
@@ -518,8 +527,13 @@ async function submitChat(query, extra = {}) {
   chatPage('send');
   chatScroll();
   try {
-    const data = await api('chat', 'POST', request);
-    state.history = receivedChatHistory(data);
+    const data = await api('chat', 'POST', request).catch(async error => {
+      if (!error.retryable || navigator.onLine === false) throw error;
+      // The same request ID replays a committed answer instead of creating a second turn.
+      await new Promise(resolve => setTimeout(resolve, 450));
+      return api('chat', 'POST', request);
+    });
+    state.history = receivedChatHistory(data, request.requestId);
   } catch (error) {
     chatError = error.message;
     failedRequest = request;
@@ -786,6 +800,11 @@ document.addEventListener('click', (event) => {
     case 'confirm-clear':
       void clearChat();
       break;
+    case 'retry-ai': {
+      const last = state.history.at(-2);
+      if (last?.role === 'user') void submitChat(last.text, { gameId: last.gameId, mode: last.mode, filters: last.filters });
+      break;
+    }
     case 'retry-chat':
       if (failedRequest) {
         const { message, ...rest } = failedRequest;

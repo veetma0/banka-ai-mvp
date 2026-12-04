@@ -21,14 +21,13 @@ main:has(.companion) {
   flex-direction: column;
   min-height: 0;
   width: 100%;
-  max-width: 780px;
+  max-width: 748px;
 }
 .companion > :not(.companion-thread) { flex: none; }
 .companion .companion-header { margin: 0; padding-block: 3px 9px; gap: 3px 10px; align-items: center; }
 .companion .companion-header h1 { font-size: clamp(1.2rem, 3vw, 1.65rem); }
 .companion .companion-focus { margin-top: 5px; font-size: .79rem; }
 .companion .companion-header-actions button { min-height: 36px; }
-.companion .companion-status { margin: 5px 0 0; font-size: .77rem; }
 .companion .companion-thread {
   flex: 1;
   min-height: 0;
@@ -36,8 +35,8 @@ main:has(.companion) {
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
   scrollbar-color: #52554e transparent;
-  gap: 14px;
-  padding: 12px 5px 14px;
+  gap: 19px;
+  padding: 14px 6px 16px;
 }
 .companion-thread:focus-visible { outline: 1px solid var(--lime); outline-offset: -1px; border-radius: 8px; }
 .companion-thread > * { flex-shrink: 0; }
@@ -56,43 +55,60 @@ main:has(.companion) {
 .companion-byline { margin-bottom: 6px; flex-wrap: wrap; }
 .companion-avatar { width: 25px; height: 25px; border-radius: 7px; flex: none; }
 .companion-avatar .companion-mark { width: 16px; height: 16px; }
-.companion .companion-bubble { padding: 10px 13px; }
+.companion .companion-bubble { padding: 13px 16px; max-width: min(100%, 68ch); }
 .companion-answer-text, .companion-mine p { font-size: .95rem; }
-.companion .companion-games { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.companion .companion-game {
+/* Keep the artwork and actions, without letting one recommendation fill the chat. */
+.companion-picks { margin-top: 14px; }
+.companion-picks-label { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; color: #d7d9ce; font-size: .82rem; font-weight: 700; }
+.companion-picks-label > span { color: var(--muted); font-size: .73rem; }
+.companion .companion-games {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) auto auto;
-  gap: 4px 9px;
-  align-items: center;
-  padding: 7px 9px;
-  border-radius: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(208px, 100%), 1fr));
+  grid-auto-flow: row;
+  gap: 10px;
+  margin: 0;
 }
-.companion .companion-game:hover { transform: none; box-shadow: none; }
+.companion .companion-game {
+  position: relative;
+  display: flex;
+  max-width: 340px;
+  flex-direction: column;
+  align-items: stretch;
+  border-radius: 13px;
+  background: linear-gradient(170deg, #262924, #1b1d1b 70%);
+  overflow: visible;
+}
+.companion .companion-game:hover { transform: none; box-shadow: 0 9px 20px -16px #c0f66a70; }
 .companion .companion-game .companion-cover {
   display: block;
-  width: 100%;
-  height: 40px;
-  border-radius: 5px;
+  height: 94px;
+  border-radius: 12px 12px 0 0;
   overflow: hidden;
 }
-.companion-game-body { padding: 0; gap: 1px; }
-.companion-game-title, .companion-game-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 7px; }
-.companion-game-body h3 { margin: 0; font-family: inherit; font-size: .98rem; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; }
+.companion-cover img { object-position: center 42%; }
+.companion .companion-cover:hover img { transform: scale(1.035); }
+.companion-game-body { padding: 10px 11px 6px; gap: 6px; }
+.companion-game-body h3 { margin: 0; font-family: inherit; font-size: 1rem; font-weight: 720; line-height: 1.24; letter-spacing: -.015em; overflow-wrap: anywhere; }
 .companion-game-body h3 a:hover { text-decoration: underline; }
-.companion-game .best-match { margin: 0; font-size: .66rem; padding: 1px 6px; }
-.companion-game .companion-genre { font-family: inherit; font-size: .74rem; }
-.companion-price { font-size: .79rem; color: #e2f3cc; font-weight: 650; }
-.companion-price small { color: var(--muted); font-weight: 400; }
-.companion-game .save { position: static; width: 34px; height: 34px; }
-.companion .companion-game-actions { display: flex; gap: 5px; width: auto; margin: 0; padding: 0; border: 0; }
-.companion-game-actions:empty { display: none; }
-.companion-game-actions :is(.companion-detail,.companion-guide) { flex: none; margin: 0; min-height: 34px; padding: 4px 7px; font-size: .77rem; }
-.companion .companion-why { grid-column: 2 / -1; margin: 0; padding: 0; border: 0; background: none; }
-.companion-why summary { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; color: #c7cabc; font-size: .78rem; cursor: pointer; }
+.companion-game .best-match { margin: 0; font-size: .68rem; padding: 2px 7px; line-height: 1.35; }
+.companion-game-meta { display: grid; gap: 4px; }
+.companion-game .companion-genre { font-family: inherit; font-size: .78rem; }
+.companion-price { font-size: .83rem; color: #e4f3d0; }
+.companion-price small { margin-left: 4px; color: #bdc2b7; font-size: .69rem; }
+.companion-game .save { top: 7px; right: 7px; width: 36px; height: 36px; background: #141713ec; }
+.companion .companion-game-actions { display: flex; flex-wrap: nowrap; gap: 6px; width: auto; margin: 0; padding: 4px 10px 9px; border: 0; }
+.companion .companion-game-actions .companion-detail { flex: 1; min-width: 0; }
+.companion .companion-game-actions :is(.companion-detail,.companion-guide) { margin: 0; min-height: 36px; padding: 5px 7px; font-size: .76rem; line-height: 1.2; }
+.companion-game-actions .icon { flex-shrink: 0; }
+.companion-game-actions .companion-store[data-handoff] > .icon:first-child { display: none; }
+.companion .companion-why { width: auto; margin: 0 10px; padding: 0; border: 0; border-top: 1px solid #3a3e37; border-radius: 0; background: none; }
+.companion-why summary { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 31px; color: #c7cabc; font-size: .78rem; cursor: pointer; }
 .companion-why summary::-webkit-details-marker { display: none; }
 .companion-why summary:hover { color: var(--lime); }
 .companion-why[open] summary .icon { transform: rotate(180deg); }
-.companion .companion-why p { margin: 0 0 4px; font-size: .85rem; }
+.companion .companion-why p { margin: 0 0 9px; font-size: .85rem; line-height: 1.45; }
+.companion-delivery { align-self: flex-start; max-width: 100%; }
+.companion-delivery p { margin: 4px 0; }
 .companion .companion-nudge { margin-top: 7px; padding: 6px 9px; }
 .companion .companion-feedback { margin-top: 7px; }
 .companion-jump-slot { position: relative; height: 0; z-index: 2; }
@@ -130,8 +146,12 @@ main:has(.companion) {
 .companion .companion-wait-copy { display: flex; align-items: center; gap: 9px; font-size: .84rem; }
 .companion .companion-wait-copy .typing { margin: 0; }
 .companion-announcement { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
-.companion .is-entering { animation: chat-enter .22s cubic-bezier(.18,.78,.35,1) both; }
-@keyframes chat-enter { from { opacity: .35; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.companion .is-entering { animation: chat-enter .28s cubic-bezier(.18,.78,.35,1) both; }
+@keyframes chat-enter { from { opacity: .35; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.companion .thread-form.just-sent .station-send { animation: chat-send .28s ease-out; }
+.companion .station-send:active:enabled { transform: scale(.94); }
+.companion .companion-wait { animation: chat-enter .2s ease-out both; }
+@keyframes chat-send { 35% { transform: scale(.91); } }
 @media (max-width: 600px) {
   main:has(.companion) { padding-top: 5px; }
   .companion .companion-header { padding-block: 0 3px; }
@@ -139,12 +159,20 @@ main:has(.companion) {
   .companion-header-actions span, .companion .station-send span { display: none; }
   .companion-welcome { padding-inline: 14px; }
   .companion-welcome > div { max-width: 62%; }
-  .companion .companion-thread { padding-inline: 3px; gap: 10px; }
-  .companion .companion-game { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 2px 7px; padding: 5px 7px; }
-  .companion .companion-game .companion-cover { height: 35px; }
-  .companion .companion-game-actions { grid-column: 1 / -1; }
-  .companion .companion-why { grid-column: 1 / -1; }
-  .companion-game-actions .companion-store { flex: 1; }
+  .companion .companion-thread { padding-inline: 5px; gap: 15px; }
+  .companion .companion-games { grid-template-columns: minmax(0, 1fr); }
+  .companion .companion-game {
+    display: grid;
+    max-width: none;
+    grid-template-columns: clamp(85px, 26vw, 125px) minmax(0, 1fr);
+    gap: 0 10px;
+    padding: 8px;
+  }
+  .companion .companion-game .companion-cover { height: 100%; min-height: 88px; border-radius: 7px; }
+  .companion-game-body { padding: 2px 40px 3px 0; }
+  .companion-game .save { top: 6px; right: 6px; }
+  .companion .companion-game-actions { grid-column: 1 / -1; padding: 8px 0 0; }
+  .companion .companion-why { grid-column: 1 / -1; margin: 7px 0 0; }
   .companion .station-send { padding: 0; }
 }
 @media (pointer: coarse) {
@@ -152,9 +180,10 @@ main:has(.companion) {
   .companion :is(.companion-game .save,.companion-feedback button) { min-width: 44px; min-height: 44px; }
 }
 body.chat-keyboard:has(.companion textarea:focus) > :is(.top,#offline-note),
-.chat-keyboard .companion:has(textarea:focus) :is(.companion-header,.companion-status,.companion-follow) { display: none; }
+.chat-keyboard .companion:has(textarea:focus) :is(.companion-header,.companion-follow) { display: none; }
 @media (prefers-reduced-motion: reduce) {
-  .companion :is(.is-entering,.typing i) { animation: none; }
+  .companion :is(.is-entering,.typing i,.companion-wait,.thread-form.just-sent .station-send) { animation: none; }
+  .companion :is(.companion-cover:hover img,.station-send:active:enabled) { transform: none; }
   .companion :is(.station-send,.thread-form) { transition: none; }
 }
 
@@ -169,3 +198,17 @@ body.chat-keyboard:has(.companion textarea:focus) > :is(.top,#offline-note),
   body:has(.companion) .top-inner { height: 49px; }
   body:has(.companion) .top-inner > :is(.brand,.profile-button) { display: none; }
 }
+
+.companion-fallback-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid #ffffff20;
+  color: #c1c4ba;
+  font-size: .8rem;
+}
+.companion-fallback-note .icon { flex: none; margin-top: 2px; }
+.companion-retry-ai { margin-top: 8px; }
+@media (pointer: coarse) { .companion .companion-retry-ai { min-height: 44px; } }

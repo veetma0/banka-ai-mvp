@@ -75,3 +75,18 @@ test('промо выбирает доступную платную игру, п
   assert.equal(offerDue('5000', 6000), false);
   assert.equal(offerDue('5000', 5000 + 86400000), true);
 });
+
+test('the model answers comparisons and cannot replace known catalog prices', async () => {
+  const comparison = 'Чем отличается боёвка в Hades и Dead Cells?';
+  const text = 'В Hades бои на аренах, а в Dead Cells важны движение и вертикальность.';
+  const result = await run(comparison, {fetchImpl:model({intent:'answer',text}, input => assert.equal(input.current,comparison))});
+  assert.equal(publicReply(result).kind,'ai');
+  assert.equal(result.text,text);
+
+  const price = 'Сколько стоит Portal 2?';
+  const fromCatalog = await run(price, {fetchImpl:model({intent:'answer',text:'777777 ₽'}, input => assert.equal(input.current,price))});
+  assert.equal(fromCatalog.attempted,true);
+  assert.equal(publicReply(fromCatalog).kind,'catalog');
+  assert.match(fromCatalog.text,/демонстрационной цене/);
+  assert.doesNotMatch(fromCatalog.text,/777777/);
+});
