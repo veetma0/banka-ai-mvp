@@ -2,7 +2,7 @@ import { serveSiteAsset } from './assets.mjs';
 import { games } from '../catalog.mjs';
 import { collectionPreview } from '../collection-preview.mjs';
 import { answer } from '../engine.mjs';
-import { modelSettings } from '../model-config.mjs';
+import { AI_MAX_INPUT, AI_MAX_OUTPUT, modelSettings } from '../model-config.mjs';
 import {
   demoGames,
   defaultProfile,
@@ -180,7 +180,7 @@ async function reserve(db, session, ip, cfg) {
   if (!cfg.apiKey) return { reason: 'no_key' };
   const id = crypto.randomUUID();
   const day = today();
-  const micros = Math.ceil(8100 * cfg.inputRate + 330 * cfg.outputRate);
+  const micros = Math.ceil(AI_MAX_INPUT * cfg.inputRate + AI_MAX_OUTPUT * cfg.outputRate);
   // One SQLite write makes all three checks and the reservation indivisible across isolates.
   const sql = `INSERT INTO calls(id,day,visitor,ip,micros,status)
     SELECT ?,?,?,?,?,'reserved' FROM (SELECT coalesce(sum(micros),0) AS spent,
@@ -298,7 +298,7 @@ async function chat(db, session, raw, ip, cfg) {
     await throttle(db, 'chat/' + session.id, 8);
     await throttle(db, 'chat-network/' + ip, 60);
     await event(db, session.id, 'request', input.gameId || '').run();
-    booking = await reserve(db, session, ip, cfg);
+    if (input.mode !== 'verified') booking = await reserve(db, session, ip, cfg);
     result = await answer({
       message,
       gameId: input.gameId,

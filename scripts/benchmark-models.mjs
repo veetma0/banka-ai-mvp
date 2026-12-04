@@ -323,6 +323,7 @@ export async function runBenchmark({
         };
         const t = Date.now();
         const result = await answer({
+          generateReply: false,
           ...example.input,
           games,
           apiKey,

@@ -184,7 +184,7 @@ test('the provider gets one bounded OpenAI-compatible call and cannot inject unk
       assert.equal(request.headers.Authorization, 'Bearer test-only');
       const body = JSON.parse(request.body);
       assert.equal(body.model, 'gpt-4o-mini');
-      assert.equal(body.max_tokens, 330);
+      assert.equal(body.max_tokens, 850);
       assert.ok(body.messages.reduce((total, m) => total + Buffer.byteLength(m.content), 0) <= 8000);
       return Response.json({
         choices: [
@@ -306,10 +306,10 @@ test('reasoning GPT uses the completion limit and no reasoning; lightweight Gemi
       },
     });
     if (model.startsWith('gpt')) {
-      assert.equal(body.max_completion_tokens, 330);
+      assert.equal(body.max_completion_tokens, 850);
       assert.equal(body.reasoning_effort, 'none');
       assert.equal(body.temperature, undefined);
-    } else assert.equal(body.max_tokens, 330);
+    } else assert.equal(body.max_tokens, 850);
   }
 });
 

@@ -137,7 +137,7 @@ test('D1 never reserves model calls beyond the daily budget', async (t) => {
   const { client, sqlite } = await fixture({
     COMETAPI_KEY: 'local-test-placeholder',
     COMETAPI_MODEL: 'gpt-4o-mini',
-    AI_DAILY_USD: '0.001131',
+    AI_DAILY_USD: '0.001380',
   });
   t.after(() => sqlite.close());
   const front = client(),
@@ -157,7 +157,7 @@ test('D1 never reserves model calls beyond the daily budget', async (t) => {
   );
   assert.ok(replies.some((r) => r.body.reply.fallbackReason === 'daily_budget'));
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM calls').get().n, 1);
-  assert.equal(sqlite.prepare('SELECT sum(micros) AS n FROM calls').get().n, 1131);
+  assert.equal(sqlite.prepare('SELECT sum(micros) AS n FROM calls').get().n, 1380);
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM spaces WHERE lock_key IS NOT NULL').get().n, 0);
 });
 

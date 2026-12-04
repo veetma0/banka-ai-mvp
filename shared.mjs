@@ -73,11 +73,11 @@ export function chatInput(input, validateGame) {
   const message = cleanQuestion(boundedText(input.message, 1200));
   if (!message) fail(400, 'Введите вопрос или опишите игру, которую ищете.');
   if (input.gameId) validateGame(input.gameId);
-  const modes = ['guide', 'recommend', 'recommendations', 'chat', 'auto'];
+  const modes = ['verified', 'guide', 'recommend', 'recommendations', 'chat', 'auto'];
   if (input.mode && !modes.includes(input.mode)) fail(400, 'Неизвестный режим помощника.');
   if (input.requestId != null && (typeof input.requestId !== 'string' || !/^[\w-]{8,64}$/.test(input.requestId))) fail(400,'Некорректный идентификатор запроса.');
   if (input.filters != null && (!input.filters || typeof input.filters !== 'object' || Array.isArray(input.filters))) fail(400,'Некорректные фильтры подбора.');
-  const mode = {guide:'guide', recommend:'recommend', recommendations:'recommend'}[input.mode];
+  const mode = {verified:'verified', guide:'guide', recommend:'recommend', recommendations:'recommend'}[input.mode];
   const validated = editProfile({},input.filters || {});
   const filters = {};
   for (const key of ['platform','genres','played','budget','players','hours','hardware']) {
@@ -169,14 +169,16 @@ export function publicReply(result, fallbackReason) {
   reply.activeGameId = reply.awaitingGame ? null : active || null;
   if (result.type === 'recommendations' && context.criteria?.similar)
     reply.referenceGameId = context.criteria.similar;
-  if (reply.activeGameId && result.type !== 'recommendations') {
+  reply.kind = result.type === 'recommendations' ? 'catalog' : result.verifiedGuide ? 'verified' :
+    result.generated ? 'ai' : 'local';
+  if (reply.activeGameId && result.type === 'guide') {
     const entry = result.context?.progress?.[active];
     if (entry) reply.progress = Object.fromEntries(['topic','step','stage','closed','unverified'].filter(key=>entry[key]!==undefined).map(key=>[key,entry[key]]));
   }
   if (Array.isArray(result.suggestions)) reply.suggestions=result.suggestions.slice(0,4);
   if (result.mode !== 'ai') {
     const reason = result.fallbackReason;
-    reply.fallbackReason = reason && reason !== 'quota' ? reason : fallbackReason || reason || 'catalog';
+    reply.fallbackReason = reason && reason !== 'quota' ? reason : (reply.kind !== 'verified' && fallbackReason) || reason || 'catalog';
   }
   return reply;
 }

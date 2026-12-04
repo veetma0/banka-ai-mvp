@@ -27,7 +27,7 @@ test('параллельные вкладки соблюдают общий бю
   `);
   const database = path.join(dir,'data');
   const config = {
-    DATA_DIR:database, COMETAPI_KEY:'fixture-key', AI_DAILY_USD:'0.0012',
+    DATA_DIR:database, COMETAPI_KEY:'fixture-key', AI_DAILY_USD:'0.00145',
     AI_USER_DAILY_LIMIT:'2', AI_IP_DAILY_LIMIT:'40', AI_INPUT_USD_PER_MILLION:'0.12', AI_OUTPUT_USD_PER_MILLION:'0.48'
   };
   for (const [k,v] of Object.entries(config)) {
@@ -51,8 +51,8 @@ test('параллельные вкладки соблюдают общий бю
   assert.equal(ledger.prepare('SELECT COUNT(*) AS n FROM calls').get().n,1);
   // A timed-out provider may have processed the call. Keep the upper bound as spent.
   await send('сбой',cookie);
-  assert.equal(ledger.prepare("SELECT micros FROM calls WHERE status='unconfirmed'").get().micros,1131);
+  assert.equal(ledger.prepare("SELECT micros FROM calls WHERE status='unconfirmed'").get().micros,1380);
   const fallback = await send('проверка',cookie);
   assert.equal(fallback.data.reply.mode,'catalog');
-  assert.equal(ledger.prepare('SELECT SUM(micros) AS spent FROM calls').get().spent,1153);
+  assert.equal(ledger.prepare('SELECT SUM(micros) AS spent FROM calls').get().spent,1402);
 });

@@ -1,5 +1,8 @@
 // CometAPI standard text rates in USD per million tokens, checked 2026-12-03.
 // See docs/models.md for official sources and the evaluation protocol.
+export const AI_MAX_INPUT = 8100;
+export const AI_MAX_OUTPUT = 850;
+
 export const DEFAULT_MODEL = 'gpt-4o-mini';
 export const MODEL_PRICES = Object.freeze({
   'gpt-4o-mini': [0.12, 0.48],

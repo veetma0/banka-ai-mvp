@@ -29,11 +29,9 @@ export function poster(g, esc, { rank = false } = {}) {
 }
 const dayWord = n => ({ one: 'день', few: 'дня', many: 'дней', other: 'дня' })[new Intl.PluralRules('ru').select(n)];
 function meterButton(meter, esc) {
-  if (meter.filled === meter.total)
-    return `<span class="station-context">${ic('check',15)}С учётом твоего профиля</span>`;
   return `<button type="button" class="station-meter" data-profile-meter aria-label="Профиль подбора заполнен на ${meter.percent}%. Дополнить профиль">
     <span class="station-meter-ring" style="--p:${meter.percent}"><b>${meter.percent}%</b></span>
-    <span><b>${meter.filled ? 'Профиль подбора' : 'Настрой профиль'}</b><small>${meter.filled ? 'Дополни — подборки станут точнее' : 'ПК, бюджет и жанры — для точных подборок'}</small></span></button>`;
+    <span><b>Профиль подбора</b><small>${meter.filled === meter.total ? 'Настройки профиля' : 'ПК, бюджет и жанры — для точных подборок'}</small></span></button>`;
 }
 function intro(guide) {
   return `<header class="station-intro">
@@ -73,17 +71,17 @@ function assistant(state, esc, returnCard) {
           `<button type="button" data-hub-mode="${key}" aria-pressed="${hubState.mode === key}">${ic(icon,17)}${title}</button>`
         ).join('')}</div>
         <div class="station-side">
-        ${state.streak?.days >= 2 ? `<span class="station-streak" title="Лучшая серия: ${state.streak.best} дн. Каждый день — новые «Открытия дня»">${ic('flame',15)}<b>${state.streak.days}</b> ${dayWord(state.streak.days)} подряд</span>` : ''}
+        ${state.streak?.days >= 1 ? `<span class="station-streak" title="Лучшая серия: ${state.streak.best} дн. Каждый день — новые «Открытия дня»">${ic('flame',15)}<b>${state.streak.days}</b> ${dayWord(state.streak.days)} подряд</span>` : ''}
         ${state.history.length && returnCard?.href !== '#chat' ? `<a href="#chat" class="station-history">${ic('history',15)}Мой диалог</a>` : ''}
         </div>
       </div>
       <form class="station-form" data-prompt="hub">
         <div class="station-greeting">
           <span class="station-avatar"><img src="/assets/mark.svg" alt="" width="30" height="30"><i aria-hidden="true"></i></span>
-          <div><b>BANKA AI <small>онлайн</small></b>
+          <div><b>BANKA AI <small>${state.limits?.aiConfigured ? 'онлайн' : 'каталог'}</small></b>
           <p>${guide
-            ? (game ? `Продолжим ${esc(game.title)}. Опиши, где застрял — разберу по шагам и дам источник.` : 'Назови игру и момент, где застрял — разберу по шагам и покажу источник.')
-            : 'Расскажи, с кем играешь, на чём и какой бюджет — подберу 3 игры и объясню каждый выбор.'}</p></div>
+            ? (game ? `Привет! Продолжим ${esc(game.title)}. Опиши, где застрял — разберёмся вместе.` : 'Привет! Спроси про любую игру, даже если её нет в каталоге.')
+            : 'Привет! Я твой напарник. Помогу с любой игрой, подберу следующую или просто поболтаем.'}</p></div>
         </div>
         <label class="station-hidden" for="hub-question">${guide ? 'На каком моменте нужна помощь?' : 'Во что хочется сыграть?'}</label>
         <textarea id="hub-question" name="message" rows="2" required maxlength="700" placeholder="${placeholder}" data-rotate="${guide ? 'guide' : 'pick'}">${esc(hubState[hubState.mode])}</textarea>
@@ -91,7 +89,7 @@ function assistant(state, esc, returnCard) {
           ${guide
             ? `<span class="station-context">${ic('focus',15)}${esc(game?.title || 'Определю игру по вопросу')}</span>`
             : meterButton(profileMeter(state.profile), esc)}
-          <button type="submit" class="station-send">${guide ? 'Спросить' : 'Подобрать'}${ic('send',16)}</button>
+          <button type="submit" class="station-send">${guide ? 'Спросить' : 'Отправить'}${ic('send',16)}</button>
         </div>
       </form>
       ${buttons.length ? `<div class="station-examples" role="group" aria-label="Примеры запросов">${buttons.map(([icon, title, q]) =>

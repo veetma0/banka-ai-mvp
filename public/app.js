@@ -12,6 +12,7 @@ import {
   nextDiscovery,
 } from './hub.js';
 import { bindReturnCard, createPanelVisits, homeReturnCard, visitStreak } from './retention.js';
+import { scheduleOffer } from './promotion.js';
 import { offerMarkup } from './offers.js';
 import { gameWallets, paymentNote, purchaseOptions, walletUrl } from './wallets.js';
 import { ic } from './icons.js';
@@ -44,6 +45,7 @@ let view = 'home',
   failedRequest = null,
   noticeTimer,
   formBusy = false;
+let awaitingReturn = false;
 const filters = { search: '', genre: '', platform: '', sort: '' };
 const dirtyFavorites = new Set();
 let sharedGames = [];
@@ -103,7 +105,7 @@ function profileButton() {
 }
 function drawNav() {
   const pageName = { home:'Игровой помощник', catalog:'Каталог игр', favorites:'Избранное', chat:'Игровой напарник', discovery:'Открытия дня', offers:'Витрина скидок', collection:'Подборка игр' }[view];
-  if (pageName) document.title = pageName + ' · BANKA AI';
+  if (pageName && !awaitingReturn) document.title = pageName + ' · BANKA AI';
   $('#nav').innerHTML = links
     .map(
       ([id, icon, label]) =>
@@ -148,7 +150,7 @@ const empty = (icon, title, sub, action = '') =>
 const panelVisits = createPanelVisits();
 // The hero field cycles through real example requests while empty: it shows what the companion can do.
 const rotatingExamples = {
-  pick: ['Например, кооператив на двоих до 1 500 ₽', 'Что-то похожее на Cyberpunk 2077', 'Сюжетная игра на два вечера', 'i5-8400, GTX 1060, 16 ГБ — что пойдёт?', 'Хоррор на четверых по сети'],
+  pick: ['Например, кооператив на двоих до 1 500 ₽', 'Что-то похожее на Cyberpunk 2077', 'Сюжетная игра на два вечера', 'i5-8400, GTX 1060, 16 ГБ — что пойдёт?', 'Хоррор на четверых по сети', 'Привет! Давай поговорим об играх'],
   guide: ['Как победить Маргита в Elden Ring?', 'Как собрать нетраннера в Cyberpunk 2077?', 'Что прокачать для первого побега в Hades?', 'Cyberpunk 2077 тормозит — что проверить?'],
 };
 let placeholderTimer;
@@ -189,7 +191,7 @@ const filterSections = [
   ['genre', 'Жанр', () => opts(listValues('genres'), filters.genre, 'Все жанры')],
   ['platform', 'Платформа', () => opts(listValues('platforms'), filters.platform, 'Все платформы')],
   ['sort', 'Порядок', () => [
-    ['', 'По популярности'], ['price', 'Сначала дешевле'], ['hours', 'Сначала короче'],
+    ['', 'По популярности'], ['price', 'По цене (бесплатные внизу)'], ['hours', 'Сначала короче'],
   ].map(([value, label]) => `<option value="${value}" ${filters.sort === value ? 'selected' : ''}>${label}</option>`).join('')],
 ];
 const gameWord = new Intl.PluralRules('ru');
@@ -230,20 +232,24 @@ function drawResults(fav = false) {
     const key = filters.sort === 'price' ? 'priceRub' : 'hours';
     games.sort((a, b) => (a[key] ?? Infinity) - (b[key] ?? Infinity));
   }
+  if (!fav) games.sort((a,b) => Number(a.priceRub === 0) - Number(b.priceRub === 0));
+  const paid = games.filter(g => g.priceRub !== 0);
+  const free = games.filter(g => g.priceRub === 0);
   const hasFilters = Object.values(filters).some(value => value.trim());
   const reset = $('.library-reset');
   if (reset) reset.hidden = !hasFilters || games.length === 0;
   $('.library-total').textContent = gameCount(games.length);
   const tally = $('.filter-tally');
   if (tally) tally.textContent = filterSections.filter(([name]) => filters[name]).length || '';
-  const editorial = games.filter((g) => g.editorialPick && !g.trend);
+  const editorial = paid.filter((g) => g.editorialPick && !g.trend);
   $('#results').innerHTML = games.length
     ? fav || hasFilters
       ? grid(games)
-      : grid(games.filter((g) => g.trend).sort(trendOrder)) +
+      : grid(paid.filter((g) => g.trend).sort(trendOrder)) +
         (editorial.length ? '<h2 class="archive-title">Выбор редакции</h2>' + grid(editorial) : '') +
-        '<h2 class="archive-title">Архив прохождений</h2>' +
-        grid(games.filter((g) => !g.trend && !g.editorialPick))
+        '<h2 class="archive-title">Другие игры</h2>' +
+        grid(paid.filter((g) => !g.trend && !g.editorialPick)) +
+        (free.length ? '<h2 class="archive-title">Бесплатные игры</h2>' + grid(free) : '')
     : fav
       ? empty(
           'bookmark',
@@ -338,6 +344,8 @@ function gamePage(id, platformHint) {
           ${upcoming ? '' : `<button type="button" class="sheet-link" data-save="${gameId}" aria-pressed="${saved}">${ic('bookmark',16)} ${saved ? 'В избранном' : 'В избранное'}</button>`}
           ${upcoming ? '' : `<button type="button" class="sheet-link" data-play-game="${gameId}" aria-pressed="${state.profile.playing === id}">${ic('game',16)} Сейчас играю</button>`}
         </div>
+        ${g.guides?.length ? `<details class="rig-fold"><summary>${ic('book',16)} Проверенные гайды ${ic('chevron',14)}</summary>
+          <div class="sheet-guide-list">${g.guides.map((item, index) => `<button type="button" class="secondary" data-guide="${index}" data-game="${gameId}">${esc(item.topic)}</button>`).join('')}</div></details>` : ''}
         ${g.requirements ? `<details class="rig-fold"><summary>${ic('pc',16)} Требования к ПК ${ic('chevron',14)}</summary>${systemSpecs(g.requirements)}</details>` : ''}
       </div>
     </article>`, g.title);
@@ -467,12 +475,12 @@ function chatScroll() {
     }
   });
 }
-let awaitingReturn = false;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !awaitingReturn) return;
   awaitingReturn = false;
   track('tab_return');
-  drawNav();
+  if (detailId) document.title = getGame(detailId).title + ' · BANKA AI';
+  else drawNav();
 });
 async function submitChat(query, extra = {}) {
   const message = String(query || '').trim();
@@ -694,9 +702,8 @@ document.addEventListener('click', (event) => {
   if (t.dataset.openGuide) {
     const selected = getGame(t.dataset.openGuide);
     if (!selected?.guides?.length) return;
-    const starter = selected.guides.find(item => item.beginner) || (selected.guides.length === 1 ? selected.guides[0] : null);
-    const question = starter ? selected.title + ' — ' + starter.topic : selected.title;
-    void submitChat(question, {gameId:selected.id,mode:'guide'});
+    const starter = selected.guides.find(item => item.beginner) || selected.guides[0];
+    void submitChat(starter.topic, {gameId:selected.id,mode:'verified'});
     return;
   }
   if (t.dataset.chatGuide) {
@@ -728,7 +735,7 @@ document.addEventListener('click', (event) => {
   }
   if (guide !== undefined) {
     const q = getGame(game)?.guides[Number(guide)]?.topic;
-    if (q) void submitChat(q, { gameId: game, mode: 'guide' });
+    if (q) void submitChat(q, { gameId: game, mode: 'verified' });
     return;
   }
   if (handoff) {
@@ -736,7 +743,8 @@ document.addEventListener('click', (event) => {
     return;
   }
   if (suggest) {
-    void submitChat(suggest, t.dataset.gameId ? { gameId: t.dataset.gameId } : {});
+    void submitChat(suggest, { ...(t.dataset.gameId ? {gameId:t.dataset.gameId} : {}),
+      ...(t.dataset.verified ? {mode:'verified'} : {}) });
     return;
   }
   switch (action) {
@@ -828,6 +836,7 @@ async function boot() {
       if (entry !== null) history.replaceState(null, '', entry);
     }
     route();
+    scheduleOffer({state, esc, ic, canShow:()=>view === 'home' && !pending && !modal.open});
   } catch {
     root.innerHTML = empty(
       'game',

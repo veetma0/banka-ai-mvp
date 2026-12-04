@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { games } from './catalog.mjs';
 import { collectionPreview } from './collection-preview.mjs';
 import { answer } from './engine.mjs';
-import { MODEL_PRICES, modelSettings } from './model-config.mjs';
+import { AI_MAX_INPUT, AI_MAX_OUTPUT, MODEL_PRICES, modelSettings } from './model-config.mjs';
 import { defaultProfile, demoGames, ApiError, fail, clientEvent, replyEvents, chatInput, historyForModel, repeatedExchange, migrateStoredSpace, persistSpaceMigration, editProfile, userInfo, publicReply, appendExchange } from './shared.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -142,7 +142,7 @@ function changeSpace(req, res, session, demo) {
 }
 
 const micros = (input, output) => Math.ceil(input * cfg.inputRate + output * cfg.outputRate);
-const reservation = micros(8100, 330);
+const reservation = micros(AI_MAX_INPUT, AI_MAX_OUTPUT);
 const callTotals = db.prepare(`SELECT COALESCE(SUM(micros),0) AS spent,
   COUNT(CASE WHEN visitor=? THEN 1 END) AS personal, COUNT(CASE WHEN ip=? THEN 1 END) AS network
   FROM calls WHERE day=?`);
@@ -238,7 +238,7 @@ async function chat(req, res, session, ip) {
   if (pendingChats.has(key)) fail(409,'Помощник ещё отвечает на предыдущий вопрос.');
   throttle('chat/' + session.id, 8);
   throttle('chat-network/' + ip, 60);
-  const booking = pendingChats.size >= 8 ? {reason:'busy'} : reserve(session.id, ip);
+  const booking = input.mode === 'verified' ? {} : pendingChats.size >= 8 ? {reason:'busy'} : reserve(session.id, ip);
   pendingChats.add(key);
   let result;
   try {
