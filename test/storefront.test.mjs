@@ -86,7 +86,7 @@ test('каждое издание ведёт к доступному дейст�
 test('выданную подборку можно уточнить даже при наличии специальных подсказок', () => {
   const element = new EventTarget();
   element.querySelector = () => element;
-  const root = {innerHTML:'',querySelector:() => element};
+  const root = {innerHTML:'',querySelector:() => null};
   for (const id of ['deep-rock-galactic','counter-strike-2']) {
     const reply = {type:'recommendations', text:'Готово', recommendations:[{id}],
       suggestions:['Важнее всего — стрельба','Другие варианты']};

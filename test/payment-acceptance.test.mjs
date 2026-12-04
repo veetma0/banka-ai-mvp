@@ -10,7 +10,7 @@ const byId = new Map(games.map(game => [game.id, game]));
 function renderRecommendation(reply, profile) {
   const element = new EventTarget();
   element.querySelector = () => element;
-  const root = {innerHTML:'', querySelector:() => element};
+  const root = {innerHTML:'', querySelector: selector => ['[data-about-reply]', '#companion-answer-info'].includes(selector) ? element : null};
   renderChat({root, state:{history:[{role:'assistant',reply}], profile},
     getGame:id => byId.get(id), esc:value => String(value).replaceAll('&', '&amp;'),
     form:() => '', source:() => '', ic:() => ''});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { games } from '../catalog.mjs';
 import { installOfflineApi } from '../scripts/offline-api.mjs';
-import { chatRequestId, receivedChatHistory, renderChat } from '../public/chat.js';
+import { chatRequestId, nearChatEnd, receivedChatHistory, renderChat } from '../public/chat.js';
 
 function portable(t, saved = null) {
   const note = {};
@@ -86,4 +86,37 @@ test('unavailable recommendation cards offer a catalog refresh and the provider 
   assert.match(root.innerHTML,/Модель не успела ответить/);
   assert.match(root.innerHTML,/data-action="reload"/);
   assert.doesNotMatch(root.innerHTML,/class="companion-game"/);
+});
+
+test('compact recommendations retain actions and hide explanations until requested', () => {
+  const root = {innerHTML:'',querySelector:() => null};
+  const portal = games.find(game => game.id === 'portal-2');
+  const reply = {kind:'catalog', type:'recommendations', text:'Подборка', recommendations:[{id:portal.id, reason:'Хорошо играть вдвоём'}]};
+  const opts = {root, state:{history:[{role:'assistant',reply}],favorites:[portal.id]}, esc:String,
+    ic:() => '', form:() => '', getGame:id => id === portal.id ? portal : null};
+  renderChat({...opts, activity:'reply'});
+  assert.match(root.innerHTML, /companion-response\s+is-entering/);
+  assert.match(root.innerHTML, /Лучшее совпадение/);
+  assert.match(root.innerHTML, /data-handoff="portal-2"/);
+  assert.match(root.innerHTML, /aria-pressed="true" data-save="portal-2"/);
+  assert.match(root.innerHTML, /<details class="companion-why" data-reason="0:portal-2"\s*>[\s\S]*Хорошо играть вдвоём/);
+  renderChat(opts);
+  assert.doesNotMatch(root.innerHTML, /is-entering/);
+});
+
+test('waiting animates only the submitted turn and provides a route back to the latest messages', () => {
+  const root = {innerHTML:'',querySelector:() => null};
+  renderChat({root, state:{history:[]}, pending:{message:'Что сыграть?'}, activity:'send', esc:String,
+    ic:() => '', form:() => '', getGame:() => null});
+  assert.match(root.innerHTML, /companion-mine is-entering/);
+  assert.match(root.innerHTML, /Обдумываю твой вопрос/);
+  assert.match(root.innerHTML, /data-action="chat-end" hidden/);
+  assert.match(root.innerHTML, /companion-announcement" role="status"/);
+});
+
+test('reading older replies does not count as following the end of the chat', () => {
+  const log = {scrollHeight:1200, clientHeight:450, scrollTop:200};
+  assert.equal(nearChatEnd(log),false);
+  assert.equal(nearChatEnd({...log,scrollTop:690}),true);
+  assert.equal(nearChatEnd(null),true);
 });

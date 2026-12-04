@@ -99,9 +99,7 @@ test('уточнение сбрасывает предыдущую игру, а 
 });
 
 test('название над подборкой берётся из текущего запроса, даже если игрок проходил другую игру', () => {
-  const el = new EventTarget();
-  el.querySelector = () => el;
-  const root = { innerHTML: '', querySelector: () => el };
+  const root = { innerHTML: '', querySelector: () => null };
   for (const similar of ['counter-strike-2', null]) {
     const reply = publicReply({ type: 'recommendations', text:'Готово', context: {activeGameId:'deep-rock-galactic',criteria:{similar}} });
     const state = {games,profile:defaultProfile(),history:[{role:'assistant',reply}]};
@@ -115,7 +113,7 @@ test('название над подборкой берётся из текущ�
 test('в сообщении гайда нет списка игр и внешней подписи, источник виден под ответом', () => {
   const mockElement = new EventTarget();
   mockElement.querySelector = () => mockElement;
-  const root = { innerHTML: '', querySelector: () => mockElement };
+  const root = { innerHTML: '', querySelector: selector => selector.includes('companion-answer-info') || selector === '[data-about-reply]' ? mockElement : null };
   const getGame = (id) => games.find((g) => g.id === id);
   const game = getGame('skyrim-special-edition');
   const reply = {
@@ -142,7 +140,7 @@ test('в сообщении гайда нет списка игр и внешн�
     source: (s) => `<a href="${s.url}">${s.title}</a>`,
   });
   assert.doesNotMatch(root.innerHTML, /<select|AI · CometAPI/);
-  const messages = root.innerHTML.split('aria-live="polite">')[1].split('class="chat-composer')[0];
+  const messages = root.innerHTML.split('aria-live="off">')[1].split('class="chat-composer')[0];
   assert.match(messages, /Осмотри коготь/);
   // The guide source is shown right under the answer as a compact chip, not as a list of games or a caption.
   assert.match(messages, /class="companion-sources"[\s\S]+example\.com/);

@@ -16,7 +16,7 @@ import { scheduleOffer } from './promotion.js';
 import { offerMarkup } from './offers.js';
 import { gameWallets, paymentNote, purchaseOptions, walletUrl } from './wallets.js';
 import { ic } from './icons.js';
-import { bindPromptForm, chatRequestId, fitMessageField, rateReply, receivedChatHistory, renderChat } from './chat.js';
+import { bindPromptForm, chatRequestId, fitMessageField, nearChatEnd, rateReply, receivedChatHistory, renderChat } from './chat.js';
 import { avatarMarkup, showProfile } from './profile.js';
 import { collectionEntry, collectionGames, collectionMarkup, collectionUrl, shareLink } from './collections.js';
 
@@ -51,6 +51,7 @@ const dirtyFavorites = new Set();
 let sharedGames = [];
 const openedCollections = new Set();
 const chatDrafts = new Map();
+let unreadChatReply = false;
 const draftOwner = () => state.user?.isDemo ? 'demo' : 'guest';
 const getGame = (id) => state.games.find((g) => g.id === id);
 const links = [
@@ -121,7 +122,7 @@ function form(id, placeholder, value = '', gameId = '') {
   const control = gameId
     ? `<input type="text" name="message" aria-label="${label}" placeholder="${hint}" required maxlength="700" autocomplete="off" value="${esc(value)}" ${locked}>`
     : `<textarea name="message" aria-label="${label}" placeholder="${hint}" rows="1" required maxlength="700" autocomplete="off">${esc(value)}</textarea>`;
-  const send = `<button type="submit" class="station-send" aria-label="Отправить запрос" ${locked}><span>${gameId ? 'Спросить' : 'Отправить'}</span>${ic('send',17)}</button>`;
+  const send = `<button type="submit" class="station-send" aria-label="Отправить запрос" data-busy="${Boolean(pending)}" ${locked}><span>${gameId ? 'Спросить' : 'Отправить'}</span>${ic('send',17)}</button>`;
   const tools = gameId ? send : `<div class="thread-tools"><small class="thread-line-hint"><kbd>Shift</kbd> + <kbd>Enter</kbd> для новой строки</small>${send}</div>`;
   return `<form class="thread-form" data-prompt="${id}" ${gameId ? `data-game="${esc(gameId)}"` : ''}>${control}${tools}</form>`;
 }
@@ -362,8 +363,8 @@ document.addEventListener('change', event => {
   const note = picker.closest('.sheet-intro')?.querySelector('[data-wallet-note]');
   if (note) note.textContent = paymentNote(game,wallet);
 });
-function chatPage() {
-  renderChat({ root, state, pending, chatError, failedRequest, draft:chatDrafts.get(draftOwner()), ic, esc, form, getGame, source });
+function chatPage(activity = '') {
+  renderChat({ root, state, pending, chatError, failedRequest, activity, unread:unreadChatReply, onRead:() => { unreadChatReply = false; }, draft:chatDrafts.get(draftOwner()), ic, esc, form, getGame, source });
 }
 function redraw() {
   drawNav();
@@ -403,6 +404,7 @@ function route() {
   }
   const hadDetail = Boolean(detailId);
   const previousView = view;
+  const existingLog = root.querySelector('.companion-thread');
   detailId = null;
   if (modal.open) closeModal();
   if (dest.startsWith('picks/')) {
@@ -425,7 +427,7 @@ function route() {
     field?.focus({ preventScroll: true });
     field?.setSelectionRange(field.value.length, field.value.length);
   }
-  if (view === 'chat' && !hadDetail && state.history.length) chatScroll();
+  if (view === 'chat' && !hadDetail && !existingLog && (state.history.length || pending || failedRequest)) chatScroll(pending ? 'end' : 'reply');
 }
 function setRoute(id, replace = false) {
   if (location.hash === '#' + id) return;
@@ -462,19 +464,31 @@ modal.addEventListener('click', (e) => {
 });
 window.addEventListener('hashchange', route);
 window.addEventListener('resize', () => fitMessageField(root.querySelector('form[data-prompt] textarea')));
-function chatScroll() {
+function chatScroll(target = 'end', focus = false) {
   if (view !== 'chat') return;
+  unreadChatReply = false;
   requestAnimationFrame(() => {
     const log = root.querySelector('.companion-thread');
-    const last = log?.lastElementChild;
-    if (!last) return;
-    if (getComputedStyle(log).overflowY === 'auto') {
-      log.scrollTop += last.getBoundingClientRect().top - log.getBoundingClientRect().top;
-    } else {
-      last.scrollIntoView({block:'nearest',behavior:'instant'});
-    }
+    if (!log) return;
+    const last = log.querySelector('[data-latest-reply]');
+    const jump = root.querySelector('.companion-jump');
+    if (jump?.dataset.unread === 'true') jump.dispatchEvent(new Event('chat-read'));
+    if (target === 'reply' && last && last.offsetHeight > log.clientHeight - 24) {
+      log.scrollTop += last.getBoundingClientRect().top - log.getBoundingClientRect().top - 8;
+    } else log.scrollTop = log.scrollHeight;
+    if (focus) log.focus({preventScroll:true});
   });
 }
+function fitChatViewport() {
+  const viewport = window.visualViewport;
+  const body = document.body;
+  const height = viewport?.scale === 1 ? Math.round(viewport.height) : 0;
+  if (height) body.style.setProperty('--chat-viewport', height + 'px');
+  else body.style.removeProperty('--chat-viewport');
+  body.classList.toggle('chat-keyboard', height > 0 && window.innerHeight - height > 125);
+}
+window.visualViewport?.addEventListener('resize', fitChatViewport);
+fitChatViewport();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !awaitingReturn) return;
   awaitingReturn = false;
@@ -500,7 +514,8 @@ async function submitChat(query, extra = {}) {
   if (modal.open) closeModal();
   setRoute('chat');
   view = 'chat';
-  redraw();
+  drawNav();
+  chatPage('send');
   chatScroll();
   try {
     const data = await api('chat', 'POST', request);
@@ -516,11 +531,10 @@ async function submitChat(query, extra = {}) {
     }
     if (view === 'chat') {
       const log = root.querySelector('.companion-thread');
-      const follow = !log || (getComputedStyle(log).overflowY === 'auto'
-        ? log.scrollHeight - log.clientHeight - log.scrollTop < 100
-        : (log.lastElementChild?.getBoundingClientRect().top ?? 0) < window.innerHeight);
-      chatPage();
-      if (follow) chatScroll();
+      const follow = nearChatEnd(log);
+      unreadChatReply = !follow && !chatError;
+      chatPage(chatError ? 'error' : 'reply');
+      if (follow) chatScroll(chatError ? 'end' : 'reply');
     }
   }
 }
@@ -573,7 +587,14 @@ async function toggleSave(id) {
       redraw();
       if (restore) root.querySelector(`[data-save="${id}"]`)?.focus({preventScroll:true});
     }
-    else if (['home', 'offers', 'chat'].includes(view)) redraw();
+    else if (view === 'chat') {
+      // Bookmark changes don't require rebuilding the timeline or moving focus.
+      for (const button of root.querySelectorAll('[data-save]')) if (button.dataset.save === id) {
+        button.classList.toggle('saved', saved);
+        button.setAttribute('aria-pressed', String(saved));
+        button.setAttribute('aria-label', (saved ? 'Убрать из избранного' : 'В избранное') + ': ' + getGame(id).title);
+      }
+    } else if (['home', 'offers'].includes(view)) redraw();
     toast(saved ? 'Игра в избранном' : 'Игра удалена из избранного');
     return true;
   } catch (error) {
@@ -600,6 +621,7 @@ async function clearChat() {
     state.history = data.history;
     chatError = '';
     failedRequest = null;
+    unreadChatReply = false;
     closeModal();
     redraw();
     toast('Новый диалог');
@@ -754,6 +776,9 @@ document.addEventListener('click', (event) => {
     case 'reset-filters':
       Object.assign(filters, { search: '', genre: '', platform: '', sort: '' });
       listPage();
+      break;
+    case 'chat-end':
+      chatScroll(t.dataset.unread === 'true' ? 'reply' : 'end', true);
       break;
     case 'clear-chat':
       confirmClear();
